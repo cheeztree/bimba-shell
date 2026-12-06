@@ -6,6 +6,8 @@ import type { SessionId } from '@shared/ipc'
 import { shortcutOf } from '@shared/macros'
 import { macroForShortcut, playMacro, recordInput, registerTerminal } from '../state/macros'
 import { sendInput } from '../state/multiexec'
+import { useSettings } from '../state/settings'
+import { normalizeTheme, TERMINAL_THEME } from '@shared/theme'
 
 interface Props {
   sessionId: SessionId
@@ -24,6 +26,12 @@ export function TerminalView({ sessionId, active, closed, onCwd }: Props): React
   const [query, setQuery] = useState('')
   const onCwdRef = useRef(onCwd)
   onCwdRef.current = onCwd
+  const theme = normalizeTheme(useSettings().layout.theme)
+  const themeRef = useRef(theme)
+  themeRef.current = theme
+  useEffect(() => {
+    if (termRef.current) termRef.current.options.theme = TERMINAL_THEME[theme]
+  }, [theme])
 
   useEffect(() => {
     const term = new Terminal({
@@ -32,7 +40,7 @@ export function TerminalView({ sessionId, active, closed, onCwd }: Props): React
       cursorBlink: true,
       scrollback: 10000,
       allowProposedApi: true,
-      theme: { background: '#1e1e1e' }
+      theme: TERMINAL_THEME[themeRef.current]
     })
     const fit = new FitAddon()
     const search = new SearchAddon()

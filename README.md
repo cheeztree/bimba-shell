@@ -42,6 +42,10 @@ copia l'intera cartella).
 
 Server SSH+SFTP di prova per test manuali: `node scripts/test-sshd.mts 2222` (utente `tester`, password `secret`; nella shell `cd <cartella>` aggiorna il pannello SFTP via OSC 7; `~/cinquantamila` contiene 50.000 file).
 
+## Tema
+
+Il pulsante ☀ / ☾ in alto a destra, nella barra delle schede, passa dal tema scuro (predefinito) a quello chiaro e viceversa: cambiano insieme interfaccia, terminale e parti native della finestra. La scelta resta salvata nelle impostazioni.
+
 ## Terminale
 
 Come in MobaXterm/PuTTY: selezionare del testo lo copia negli appunti. Il tasto destro (o il clic centrale) incolla: se c'è una selezione, incolla quella al prompt, quindi basta selezionare un comando e premere il tasto destro per riscriverlo. Ctrl+Shift+C / Ctrl+Shift+V copiano e incollano da tastiera, Ctrl+Shift+F cerca.

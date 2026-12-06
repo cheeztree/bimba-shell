@@ -144,6 +144,8 @@ export interface LayoutSettings {
   collapsedFolders: string[]
   /** Sidebar content: saved sessions or macros. */
   sidebarTab: 'sessions' | 'macros' | 'tunnels'
+  /** Color theme: dark or light (nothing else). */
+  theme: 'dark' | 'light'
   /** Transfer queue panel at the bottom of the window: expanded or just the summary bar. */
   queueOpen: boolean
   queueHeight: number
@@ -192,6 +194,7 @@ export const DEFAULT_SETTINGS: Settings = {
     sidebarWidth: 250,
     collapsedFolders: [],
     sidebarTab: 'sessions',
+    theme: 'dark',
     queueOpen: false,
     queueHeight: 220
   },

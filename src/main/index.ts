@@ -1,8 +1,9 @@
 import { extname, join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { spawn } from 'node:child_process'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, safeStorage, shell, type IpcMainInvokeEvent, type NativeImage } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, safeStorage, shell, type IpcMainInvokeEvent, type NativeImage } from 'electron'
 import type { EventChannels, FsRef, InvokeChannels, SendChannels } from '@shared/ipc'
+import { normalizeTheme, WINDOW_BACKGROUND } from '@shared/theme'
 import { redirectElectronPaths, resolveDataPaths } from './paths'
 import { PromptBroker } from './PromptBroker'
 import { SessionManager } from './SessionManager'
@@ -248,8 +249,15 @@ handle('fs:delete', (ref, paths) => fsFor(ref).delete(paths))
 handle('fs:chmod', (ref, paths, mode, recursive) => fsFor(ref).chmod(paths, mode, recursive))
 handle('fs:complete', (ref, partial) => fsFor(ref).complete(partial))
 handle('settings:get', () => settings.get())
+/** Native parts (scrollbars, title bar, dialogs) and the window background follow the chosen theme. */
+function applyTheme(theme: unknown): void {
+  const t = normalizeTheme(theme)
+  nativeTheme.themeSource = t
+  mainWindow?.setBackgroundColor(WINDOW_BACKGROUND[t])
+}
 handle('settings:set', (s) => {
   queue.setLimits(s.transfers)
+  applyTheme(s.layout?.theme)
   return settings.set(s)
 })
 handle('ssh:hostId', (id) => sessions.hostId(id))
@@ -349,7 +357,7 @@ function createWindow(): void {
     minWidth: 800,
     minHeight: 500,
     show: false,
-    backgroundColor: '#1e1e1e',
+    backgroundColor: WINDOW_BACKGROUND.dark,
     title: 'SSH Workbench',
     autoHideMenuBar: true,
     webPreferences: {
@@ -361,6 +369,7 @@ function createWindow(): void {
       spellcheck: false
     }
   })
+  void settings.get().then((s) => applyTheme(s.layout.theme))
   mainWindow.once('ready-to-show', () => mainWindow?.show())
   // Remote files copied with Ctrl+C: when the user switches to Explorer, have them ready to paste there.
   mainWindow.on('blur', () => void clip.prepareExplorer(true).catch((e) => console.warn('prepareExplorer:', e)))

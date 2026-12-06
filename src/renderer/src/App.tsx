@@ -61,6 +61,11 @@ export function App(): React.JSX.Element {
     if (multi.on && termTabs.length === 0) setMultiExec(false);
   }, [multi.on, termTabs.length]);
 
+  const theme = layout.theme === "light" ? "light" : "dark";
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
   useEffect(() => {
     void loadSettings();
     loadTunnels();
@@ -343,6 +348,14 @@ export function App(): React.JSX.Element {
             </button>
           </div>
         )}
+        <button
+          className="theme-toggle"
+          title={theme === "dark" ? "Passa al tema chiaro" : "Passa al tema scuro"}
+          aria-label={theme === "dark" ? "Tema chiaro" : "Tema scuro"}
+          onClick={() => updateLayout({ theme: theme === "dark" ? "light" : "dark" })}
+        >
+          {theme === "dark" ? "☀" : "☾"}
+        </button>
         {info && (
           <span className="data-dir" title={info.dataDir}>
             {info.portable ? "portable" : "dati in %APPDATA%"}
