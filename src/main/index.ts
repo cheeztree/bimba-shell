@@ -62,7 +62,7 @@ const endpointFor = (ref: FsRef): Endpoint => {
   if (ref.kind === 'local') return { fs: localFs, host: 'local' }
   const conn = sessions.get(ref.sessionId)
   if (!conn) throw new Error('La sessione è chiusa')
-  return { fs: sessions.remoteFs(ref.sessionId), host: sessions.hostId(ref.sessionId), exec: (cmd) => conn.exec(cmd) }
+  return { fs: sessions.remoteFs(ref.sessionId), host: sessions.hostId(ref.sessionId), exec: (cmd) => conn.exec(cmd), execStream: (cmd) => conn.execStream(cmd) }
 }
 /** Endpoint for one queue item: remote side on a pooled SFTP connection, never the browsing channel. */
 const leaseFor = async (ref: FsRef): Promise<EndpointLease> => {
@@ -71,7 +71,12 @@ const leaseFor = async (ref: FsRef): Promise<EndpointLease> => {
   if (!conn) throw new Error('La sessione è chiusa')
   const lease = await sessions.leaseTransfer(ref.sessionId)
   return {
-    endpoint: { fs: new RemoteFs(async () => lease.sftp), host: sessions.hostId(ref.sessionId), exec: (cmd) => conn.exec(cmd) },
+    endpoint: {
+      fs: new RemoteFs(async () => lease.sftp),
+      host: sessions.hostId(ref.sessionId),
+      exec: (cmd) => conn.exec(cmd),
+      execStream: (cmd) => conn.execStream(cmd)
+    },
     release: (broken) => lease.release(broken),
     via: lease.via
   }
@@ -100,6 +105,7 @@ const clip = new ClipboardService({
   endpoint: endpointFor,
   queue,
   stagingDir: join(paths.cache, 'clipboard'),
+  onDragEnd: (dropped) => emit('drag:ended', { dropped }),
   // virtual files for Explorer: each file Explorer copies gets its own pooled SFTP channel
   openRemote: async (ref, path) => {
     if (ref.kind !== 'remote') throw new Error('not a remote file')
@@ -300,6 +306,7 @@ handle('clip:paste', (ref, destDir) => clip.paste(ref, destDir))
 handle('clip:prepareExplorer', () => clip.prepareExplorer(false))
 handle('clip:status', () => clip.status())
 handle('clip:virtualSelfTest', () => clip.virtualSelfTest())
+handle('drag:canRemote', () => clip.canDragOut)
 handle('clip:writeText', (text) => clip.writeText(text))
 handle('clip:readText', async () => (await clipboard.readText()) ?? '')
 handle('queue:add', (req) => queue.add(req).id)
@@ -383,6 +390,12 @@ listen('term:resize', (id, cols, rows) => sessions.resize(id, cols, rows))
 listen('drag:start', (files) => {
   const ok = Array.isArray(files) && files.length > 0 && files.every((f) => typeof f === 'string' && !localPath.isRoot(f) && existsSync(f))
   if (ok && mainWindow) mainWindow.webContents.startDrag({ file: files[0], files, icon: getDragIcon() })
+})
+
+// Remote files dragged out of a panel: virtual files, so Explorer copies them over SFTP when dropped.
+listen('drag:remote', (ref, paths) => {
+  if (ref?.kind !== 'remote' || !Array.isArray(paths) || !paths.every((p) => typeof p === 'string')) return
+  if (!clip.startDrag(ref, paths)) emit('drag:ended', { dropped: false })
 })
 
 function createWindow(): void {

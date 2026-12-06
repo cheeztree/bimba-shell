@@ -1387,3 +1387,7 @@ button.primary.danger { background: var(--danger); border-color: var(--danger); 
 body.dock-dragging, body.dock-dragging * { cursor: grabbing !important; }
 .dock-zone.zone-top { left: 8px; right: 8px; top: 8px; height: 28%; }
 .queue-drop .dock-zone.zone-bottom { left: 8px; right: 8px; }
+
+/* ---- file list: drag from the name, selection rectangle elsewhere ---- */
+.fp-grab { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.fp-marquee { position: absolute; z-index: 2; pointer-events: none; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }

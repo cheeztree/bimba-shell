@@ -127,11 +127,6 @@ export function SessionView({ sessionId, hostId, active, closed, viewMode, resum
           followPath={follow ? cwd : null}
           headerExtra={
             <>
-              <label className="toggle" title="Il pannello segue la cartella corrente del terminale (OSC 7)">
-                <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
-                <span className="toggle-track" />
-                Segui terminale
-              </label>
               <button className="icon" aria-label="Opzioni pannello" title="Posizione e opzioni del pannello" onClick={dockMenu}>
                 ⋯
               </button>

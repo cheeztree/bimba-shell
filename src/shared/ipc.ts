@@ -177,6 +177,8 @@ export interface TransferSettings {
   autoRetry: number
   /** Transfer to "<name>.wbpart" and rename at the end (WinSCP: "transfer to temporary filename"). */
   tempName: boolean
+  /** Download folders compressed (tar.gz made on the server, extracted here while it arrives). */
+  compress: boolean
 }
 
 export interface EditorSettings {
@@ -212,7 +214,7 @@ export const DEFAULT_SETTINGS: Settings = {
     queueSide: 'bottom'
   },
   bookmarks: [],
-  transfers: { maxParallel: 2, autoRetry: 3, tempName: true },
+  transfers: { maxParallel: 2, autoRetry: 3, tempName: true, compress: false },
   editor: { path: '' }
 }
 
@@ -397,6 +399,8 @@ export interface InvokeChannels {
   'clip:readText': () => string
   /** Diagnostics: reads the current virtual-file offer back through COM, like Explorer (JSON report). */
   'clip:virtualSelfTest': () => string
+  /** Remote files can be dragged out to Explorer (Windows addon with drag support). */
+  'drag:canRemote': () => boolean
   /** Drag & drop and any other transfer: adds a queue item, returns its id. */
   'queue:add': (req: TransferRequest) => string
   'queue:list': () => QueueItem[]
@@ -464,6 +468,8 @@ export interface SendChannels {
   'term:resize': (sessionId: SessionId, cols: number, rows: number) => void
   /** A drag of local files started in a panel: hand it to Windows so Explorer can take them. */
   'drag:start': (paths: string[]) => void
+  /** A drag of remote files started: Windows drags them as virtual files (Explorer copies via SFTP). */
+  'drag:remote': (ref: FsRef, paths: string[]) => void
 }
 
 /** Events main -> renderer (webContents.send). */
@@ -479,6 +485,8 @@ export interface EventChannels {
   'tunnel:update': TunnelState
   'search:update': SearchUpdate
   'sync:watch': SyncWatch
+  /** A drag of remote files out of the app ended. */
+  'drag:ended': { dropped: boolean }
   'monitor:update': { sessionId: SessionId; stats: MonitorStats } | { sessionId: SessionId; error: string }
 }
 
@@ -486,7 +494,7 @@ export const INVOKE_CHANNELS = [
   'ssh:connect', 'ssh:disconnect', 'term:open', 'prompt:respond', 'app:info', 'dialog:openFile',
   'fs:list', 'fs:home', 'fs:stat', 'fs:mkdir', 'fs:rename', 'fs:delete', 'fs:chmod', 'fs:complete',
   'settings:get', 'settings:set', 'ssh:hostId',
-  'clip:copy', 'clip:paste', 'clip:prepareExplorer', 'clip:status', 'clip:writeText', 'clip:readText', 'clip:virtualSelfTest',
+  'clip:copy', 'clip:paste', 'clip:prepareExplorer', 'clip:status', 'clip:writeText', 'clip:readText', 'clip:virtualSelfTest', 'drag:canRemote',
   'queue:add', 'queue:list', 'queue:action', 'queue:pauseAll', 'queue:clearFinished',
   'vault:status', 'vault:create', 'vault:unlock', 'vault:lock', 'vault:change', 'vault:forget', 'vault:reset',
   'saved:list', 'saved:save', 'saved:delete', 'saved:move', 'saved:duplicate', 'saved:folder', 'saved:connect',
@@ -498,8 +506,8 @@ export const INVOKE_CHANNELS = [
   'sync:compare', 'sync:execute', 'sync:watchStart', 'sync:watchStop', 'sync:watchList',
   'restore:get', 'restore:set', 'monitor:start', 'monitor:stop'
 ] as const satisfies readonly (keyof InvokeChannels)[]
-export const SEND_CHANNELS = ['term:write', 'term:resize', 'drag:start'] as const satisfies readonly (keyof SendChannels)[]
-export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'queue:update', 'queue:removed', 'edit:update', 'edit:removed', 'tunnel:update', 'search:update', 'sync:watch', 'monitor:update'] as const satisfies readonly (keyof EventChannels)[]
+export const SEND_CHANNELS = ['term:write', 'term:resize', 'drag:start', 'drag:remote'] as const satisfies readonly (keyof SendChannels)[]
+export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'queue:update', 'queue:removed', 'edit:update', 'edit:removed', 'tunnel:update', 'search:update', 'sync:watch', 'monitor:update', 'drag:ended'] as const satisfies readonly (keyof EventChannels)[]
 
 export interface WorkbenchApi {
   invoke<K extends keyof InvokeChannels>(

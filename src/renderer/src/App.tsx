@@ -600,6 +600,14 @@ export function App(): React.JSX.Element {
           </div>
         )}
         <button
+          className={`theme-toggle ${layout.monitorBar ? "on" : ""}`}
+          title={layout.monitorBar ? "Nascondi la barra di monitoraggio del server" : "Mostra la barra di monitoraggio del server (CPU, RAM, rete, dischi)"}
+          aria-pressed={layout.monitorBar}
+          onClick={() => updateLayout({ monitorBar: !layout.monitorBar })}
+        >
+          📊
+        </button>
+        <button
           className="theme-toggle"
           title={
             theme === "dark" ? "Passa al tema chiaro" : "Passa al tema scuro"

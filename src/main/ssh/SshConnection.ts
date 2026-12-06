@@ -13,6 +13,13 @@ import { tmuxCommand } from '@shared/tmux'
 export type Prompter = (req: DistributiveOmit<PromptRequest, 'id'>) => Promise<PromptAnswer>
 type DistributiveOmit<T, K extends keyof never> = T extends unknown ? Omit<T, K> : never
 
+export interface ExecStream {
+  stdout: import('node:stream').Readable
+  /** Exit code and the first part of stderr, once the command has finished. */
+  done: Promise<{ code: number | null; stderr: string }>
+  close(): void
+}
+
 export interface ConnectDeps {
   knownHosts: KnownHostsStore
   prompt: Prompter
@@ -253,6 +260,27 @@ export class SshConnection extends EventEmitter<{ close: [reason?: string] }> {
         stream.on('close', () =>
           resolve({ stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(errOut).toString('utf8'), code })
         )
+      })
+    })
+  }
+
+  /** Runs a command and streams its standard output (compressed folder downloads). */
+  execStream(command: string): Promise<ExecStream> {
+    return new Promise((resolve, reject) => {
+      this.client.exec(command, (err, stream) => {
+        if (err) return reject(err)
+        const errOut: Buffer[] = []
+        stream.stderr.on('data', (c: Buffer) => {
+          if (errOut.length < 200) errOut.push(c)
+        })
+        let code: number | null = null
+        stream.on('exit', (c: number | null) => {
+          code = c
+        })
+        const done = new Promise<{ code: number | null; stderr: string }>((res) =>
+          stream.on('close', () => res({ code, stderr: Buffer.concat(errOut).toString('utf8') }))
+        )
+        resolve({ stdout: stream, done, close: () => stream.close() })
       })
     })
   }

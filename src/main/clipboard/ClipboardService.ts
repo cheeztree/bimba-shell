@@ -33,6 +33,8 @@ export interface ClipboardDeps {
   stagingDir: string
   /** Opens a remote file for reading (virtual files for Explorer). */
   openRemote?(ref: FsRef, path: string): Promise<RemoteFile>
+  /** A drag of remote files out of the app ended (dropped somewhere or cancelled). */
+  onDragEnd?(dropped: boolean): void
 }
 
 interface InternalClip {
@@ -57,7 +59,7 @@ const AUTO_STAGE_MAX_ENTRIES = 5000
 export class ClipboardService {
   private clip: InternalClip | null = null
   /** Offers still readable by Explorer (a copy in progress keeps reading after the next Ctrl+C). */
-  private offers = new Map<number, { ref: FsRef; items: VirtualItem[] }>()
+  private offers = new Map<number, { ref: FsRef; items: VirtualItem[]; paths: string[] }>()
   private readers = new Map<string, Promise<PrefetchReader>>()
   private nextOffer = 1
   private selfTestWaiters: ((report: string) => void)[] = []
@@ -65,8 +67,45 @@ export class ClipboardService {
   constructor(private readonly deps: ClipboardDeps) {
     deps.native.virtual?.setHandler((r) => {
       if ('selftest' in r) this.selfTestWaiters.splice(0).forEach((w) => w(r.selftest))
+      else if ('dragEnd' in r) deps.onDragEnd?.(r.effect !== 0)
+      else if ('list' in r) void this.onList(r.req, r.offer)
       else void this.onVirtual(r)
     })
+  }
+
+  /** A drop target needs the files of a drag offer: listed only now (the drag started at once). */
+  private async onList(req: number, id: number): Promise<void> {
+    const v = this.deps.native.virtual!
+    const offer = this.offers.get(id)
+    try {
+      const items = offer ? await buildVirtualItems(this.deps.endpoint(offer.ref).fs, offer.paths) : null
+      if (offer && items) offer.items = items
+      v.respondList?.(req, items && items.map(({ name, size, mtime, dir }) => ({ name, size, mtime, dir })))
+    } catch (e) {
+      console.warn('virtual drag list:', (e as Error).message)
+      v.respondList?.(req, null)
+    }
+  }
+
+  /** Remote files dragged out of the app can be dropped in Explorer (virtual files). */
+  get canDragOut(): boolean {
+    return !!this.deps.native.virtual?.startDrag && !!this.deps.openRemote
+  }
+
+  /** Starts a Windows drag of remote files; must run while the mouse button is still down. */
+  startDrag(ref: FsRef, paths: string[]): boolean {
+    const v = this.deps.native.virtual
+    if (ref.kind !== 'remote' || !paths.length || !v?.startDrag || !this.deps.openRemote) return false
+    const id = this.addOffer({ ref, items: [], paths })
+    return v.startDrag(id, randomUUID(), paths.join('\n'))
+  }
+
+  private addOffer(o: { ref: FsRef; items: VirtualItem[]; paths: string[] }): number {
+    const id = this.nextOffer++
+    this.offers.set(id, o)
+    // Explorer may still be copying from an older offer in the background: keep the last ones
+    for (const old of [...this.offers.keys()].filter((k) => k <= id - 30)) this.offers.delete(old)
+    return id
   }
 
   /** Explorer reads (or releases) a virtual file. Never throws: it runs from the native callback. */
@@ -103,9 +142,7 @@ export class ClipboardService {
     try {
       const items = await buildVirtualItems(this.deps.endpoint(clip.ref).fs, clip.paths)
       if (!items || this.clip !== clip || !this.stillOurs(clip)) return false
-      const id = this.nextOffer++
-      this.offers.set(id, { ref: clip.ref, items })
-      for (const old of [...this.offers.keys()].filter((k) => k <= id - 10)) this.offers.delete(old)
+      const id = this.addOffer({ ref: clip.ref, items, paths: clip.paths })
       const ok = v.offer(id, clip.marker, clip.paths.join('\n'), items.map(({ name, size, mtime, dir }) => ({ name, size, mtime, dir })))
       if (!ok) return false
       // applied on the clipboard thread: wait for it, then remember the new sequence number

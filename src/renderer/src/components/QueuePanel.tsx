@@ -114,6 +114,17 @@ export function QueuePanel({
                 />
                 Nome temporaneo
               </label>
+              <label
+                className="queue-parallel"
+                title="Scaricando una cartella dal server, il server la comprime al volo (tar.gz) e qui viene estratta mentre arriva: molto più veloce con tanti file piccoli. Serve un server Linux con tar; altrimenti si scarica normalmente."
+              >
+                <input
+                  type="checkbox"
+                  checked={settings.transfers.compress === true}
+                  onChange={(e) => updateSettings((s) => ({ ...s, transfers: { ...s.transfers, compress: e.target.checked } }))}
+                />
+                Cartelle compresse
+              </label>
               <button disabled={!active.length} onClick={() => void window.workbench.invoke('queue:pauseAll', !allPaused)}>
                 {allPaused ? 'Riprendi tutto' : 'Pausa tutto'}
               </button>

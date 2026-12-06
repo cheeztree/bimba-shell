@@ -14,12 +14,35 @@ interface WbClip {
   protect?(data: Buffer): Buffer
   unprotect?(data: Buffer): Buffer
   /** Virtual files for Explorer; older builds of the addon lack them. */
-  setVirtualHandler?(fn: (r: VirtualRequest | { selftest: string }) => void): true
+  setVirtualHandler?(fn: (r: VirtualEvent) => void): true
   offerVirtual?(id: number, marker: string, text: string, items: { name: string; size: number; mtime: number; dir: boolean }[]): true
   respond?(req: number, data: Buffer | null): boolean
   virtualStatus?(): VirtualStatus
   selfTest?(): true
+  startDrag?(id: number, marker: string, text: string): true
+  respondList?(req: number, items: VirtualItemInfo[] | null): boolean
 }
+
+export interface VirtualItemInfo {
+  name: string
+  size: number
+  mtime: number
+  dir: boolean
+}
+/** A drop target (Explorer) needs the file list of drag offer `offer`: answer with respondList. */
+export interface VirtualListRequest {
+  req: number
+  offer: number
+  list: true
+}
+/** A drag of virtual files ended; effect 0 = cancelled or not dropped. */
+export interface VirtualDragEnd {
+  offer: number
+  dragEnd: true
+  effect: number
+  hr: number
+}
+export type VirtualEvent = VirtualRequest | VirtualListRequest | VirtualDragEnd | { selftest: string }
 
 /** Explorer wants bytes of file `index` of offer `offer` (or released that stream: close). */
 export interface VirtualRequest {
@@ -38,11 +61,14 @@ export interface VirtualStatus {
   owned: boolean
 }
 export interface NativeVirtual {
-  setHandler(fn: (r: VirtualRequest | { selftest: string }) => void): boolean
+  setHandler(fn: (r: VirtualEvent) => void): boolean
   offer(id: number, marker: string, text: string, items: { name: string; size: number; mtime: number; dir: boolean }[]): boolean
   respond(req: number, data: Buffer | null): void
   status(): VirtualStatus | undefined
   selfTest(): boolean
+  /** Drag & drop of virtual files (older addons lack it). */
+  startDrag?(id: number, marker: string, text: string): boolean
+  respondList?(req: number, items: VirtualItemInfo[] | null): void
 }
 
 export interface NativeClipboard {
@@ -121,7 +147,13 @@ export function loadNativeClipboard(candidates: string[], log: (msg: string) => 
         offer: (id, marker, text, items) => call(() => a.offerVirtual!(id, marker, text, items)) === true,
         respond: (req, data) => void call(() => a.respond!(req, data)),
         status: () => call(() => a.virtualStatus!()),
-        selfTest: () => call(() => a.selfTest!()) === true
+        selfTest: () => call(() => a.selfTest!()) === true,
+        ...(a.startDrag && a.respondList
+          ? {
+              startDrag: (id: number, marker: string, text: string) => call(() => a.startDrag!(id, marker, text)) === true,
+              respondList: (req: number, items: VirtualItemInfo[] | null) => void call(() => a.respondList!(req, items))
+            }
+          : {})
       }
     },
     readFiles: () => call((a) => a.readFiles()),

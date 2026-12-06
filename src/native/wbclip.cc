@@ -40,6 +40,7 @@ typedef void (*napi_threadsafe_function_call_js)(napi_env env, napi_value js_cal
   X(napi_set_named_property, napi_env, napi_value, const char*, napi_value)                            \
   X(napi_get_cb_info, napi_env, napi_callback_info, size_t*, napi_value*, napi_value*, void**)          \
   X(napi_get_array_length, napi_env, napi_value, uint32_t*)                                             \
+  X(napi_is_array, napi_env, napi_value, bool*)                                                         \
   X(napi_get_element, napi_env, napi_value, uint32_t, napi_value*)                                      \
   X(napi_get_value_string_utf16, napi_env, napi_value, char16_t*, size_t, size_t*)                      \
   X(napi_create_string_utf16, napi_env, const char16_t*, size_t, napi_value*)                           \
@@ -167,6 +168,7 @@ static UINT CF_FILEDESC = 0;
 static UINT CF_FILECONTENTS = 0;
 static const UINT WM_WB_OFFER = WM_APP + 1;
 static const UINT WM_WB_SELFTEST = WM_APP + 2;
+static const UINT WM_WB_DRAG = WM_APP + 3;
 
 struct VItem {
   std::wstring name;  // relative path with backslashes
@@ -180,6 +182,9 @@ struct Offer {
   std::wstring marker;
   std::wstring text;
   std::vector<VItem> items;
+  bool drag = false;    // offered by drag & drop instead of the clipboard
+  bool lazy = false;    // items are asked to JS the first time a drop target needs them
+  bool listed = false;  // lazy list already obtained (or failed: `items` stays empty)
 };
 
 struct Request {
@@ -190,6 +195,11 @@ struct Request {
   uint32_t length = 0;
   bool close = false;     // stream released: JS may drop its reader
   bool selftest = false;  // carries a self-test report in `report`
+  bool list = false;      // asks JS for the item list of a lazy (drag) offer: answered with respondList()
+  bool dragEnd = false;   // a drag finished: `effect` is the drop effect (0 = cancelled), `hr` the result
+  DWORD effect = 0;
+  HRESULT hr = S_OK;
+  std::vector<VItem> items;
   std::wstring report;
   HANDLE done = nullptr;
   std::vector<char> data;
@@ -215,6 +225,29 @@ static void Post(Request* r) {
     } else
       delete r;
   }
+}
+
+/** Posts a request to JS and waits for respond()/respondList() while serving messages and COM calls. */
+static bool PostAndWait(Request* r, int seconds) {
+  r->reqId = g_nextReq++;
+  r->done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  {
+    std::lock_guard<std::mutex> l(g_mu);
+    g_pending[r->reqId] = r;
+  }
+  Post(r);
+  DWORD which = 0;
+  HRESULT hr = S_OK;
+  for (int i = 0; i < seconds; i++) {
+    hr = CoWaitForMultipleHandles(COWAIT_DISPATCH_CALLS | COWAIT_DISPATCH_WINDOW_MESSAGES, 1000, 1, &r->done, &which);
+    if (hr != RPC_S_CALLPENDING) break;
+  }
+  {
+    std::lock_guard<std::mutex> l(g_mu);
+    g_pending.erase(r->reqId);
+  }
+  CloseHandle(r->done);
+  return hr == S_OK && !r->failed;
 }
 
 // ---- IStream over one remote file
@@ -344,8 +377,19 @@ static FILETIME ToFileTime(int64_t ms) {
   return ft;
 }
 
-// ---- IDataObject offered on the OLE clipboard
-class VDataObject : public IDataObject {
+/** The mouse is over one of our own windows (a drag inside the app, not towards Explorer). */
+static bool CursorOverOwnWindow() {
+  POINT p;
+  if (!GetCursorPos(&p)) return false;
+  HWND w = WindowFromPoint(p);
+  DWORD pid = 0;
+  if (w) GetWindowThreadProcessId(w, &pid);
+  return pid == GetCurrentProcessId();
+}
+
+// ---- IDataObject offered on the OLE clipboard or by drag & drop.
+// IDataObjectAsyncCapability lets Explorer copy a drop in the background, after DoDragDrop returns.
+class VDataObject : public IDataObject, public IDataObjectAsyncCapability {
  public:
   explicit VDataObject(Offer* o) : offer_(o) {
     auto add = [&](UINT cf, DWORD tymed, LONG lindex) {
@@ -366,6 +410,11 @@ class VDataObject : public IDataObject {
       AddRef();
       return S_OK;
     }
+    if (riid == IID_IDataObjectAsyncCapability && offer_->drag) {
+      *ppv = static_cast<IDataObjectAsyncCapability*>(this);
+      AddRef();
+      return S_OK;
+    }
     *ppv = nullptr;
     return E_NOINTERFACE;
   }
@@ -376,9 +425,50 @@ class VDataObject : public IDataObject {
     return n;
   }
 
+  // IDataObjectAsyncCapability
+  HRESULT STDMETHODCALLTYPE SetAsyncMode(BOOL f) override {
+    async_ = f;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE GetAsyncMode(BOOL* f) override {
+    if (!f) return E_INVALIDARG;
+    *f = async_;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE StartOperation(IBindCtx*) override {
+    inOp_ = TRUE;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE InOperation(BOOL* f) override {
+    if (!f) return E_INVALIDARG;
+    *f = inOp_;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE EndOperation(HRESULT, IBindCtx*, DWORD) override {
+    inOp_ = FALSE;
+    return S_OK;
+  }
+
+  /** Virtual files are hidden from our own window: a drop inside the app is handled by the app itself. */
+  bool HideFiles() const { return offer_->drag && CursorOverOwnWindow(); }
+
+  /** Lazy (drag) offers ask JS for the list the first time it is needed. */
+  bool EnsureItems() {
+    if (!offer_->lazy || offer_->listed) return true;
+    offer_->listed = true;
+    Request* r = new Request();
+    r->offer = offer_->id;
+    r->list = true;
+    bool ok = PostAndWait(r, 600);
+    if (ok) offer_->items = std::move(r->items);
+    delete r;
+    return ok && !offer_->items.empty();
+  }
+
   HRESULT STDMETHODCALLTYPE GetData(FORMATETC* f, STGMEDIUM* m) override {
     if (!f || !m) return E_INVALIDARG;
     ZeroMemory(m, sizeof *m);
+    if ((f->cfFormat == CF_FILECONTENTS || f->cfFormat == CF_FILEDESC) && (HideFiles() || !EnsureItems())) return DV_E_FORMATETC;
     if (f->cfFormat == CF_FILECONTENTS) {
       if (!(f->tymed & TYMED_ISTREAM)) return DV_E_TYMED;
       if (f->lindex < 0 || static_cast<size_t>(f->lindex) >= offer_->items.size()) return DV_E_LINDEX;
@@ -426,6 +516,7 @@ class VDataObject : public IDataObject {
   HRESULT STDMETHODCALLTYPE GetDataHere(FORMATETC*, STGMEDIUM*) override { return E_NOTIMPL; }
   HRESULT STDMETHODCALLTYPE QueryGetData(FORMATETC* f) override {
     if (!f) return E_INVALIDARG;
+    if ((f->cfFormat == CF_FILECONTENTS || f->cfFormat == CF_FILEDESC) && HideFiles()) return DV_E_FORMATETC;
     for (const FORMATETC& x : fmts_)
       if (x.cfFormat == f->cfFormat) return (x.tymed & f->tymed) ? S_OK : DV_E_TYMED;
     return DV_E_FORMATETC;
@@ -441,6 +532,12 @@ class VDataObject : public IDataObject {
   }
   HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD dir, IEnumFORMATETC** e) override {
     if (dir != DATADIR_GET) return E_NOTIMPL;
+    if (HideFiles()) {
+      std::vector<FORMATETC> some;
+      for (const FORMATETC& x : fmts_)
+        if (x.cfFormat != CF_FILECONTENTS && x.cfFormat != CF_FILEDESC) some.push_back(x);
+      return SHCreateStdEnumFmtEtc(static_cast<UINT>(some.size()), some.data(), e);
+    }
     return SHCreateStdEnumFmtEtc(static_cast<UINT>(fmts_.size()), fmts_.data(), e);
   }
   HRESULT STDMETHODCALLTYPE DAdvise(FORMATETC*, DWORD, IAdviseSink*, DWORD*) override { return OLE_E_ADVISENOTSUPPORTED; }
@@ -451,6 +548,37 @@ class VDataObject : public IDataObject {
   LONG refs_ = 1;
   Offer* offer_;
   std::vector<FORMATETC> fmts_;
+  BOOL async_ = TRUE;
+  BOOL inOp_ = FALSE;
+};
+
+// ---- drag source: drop on button release, cancel with Esc
+class VDropSource : public IDropSource {
+ public:
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+    if (riid == IID_IUnknown || riid == IID_IDropSource) {
+      *ppv = static_cast<IDropSource*>(this);
+      AddRef();
+      return S_OK;
+    }
+    *ppv = nullptr;
+    return E_NOINTERFACE;
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&refs_); }
+  ULONG STDMETHODCALLTYPE Release() override {
+    LONG n = InterlockedDecrement(&refs_);
+    if (n == 0) delete this;
+    return n;
+  }
+  HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL esc, DWORD keys) override {
+    if (esc) return DRAGDROP_S_CANCEL;
+    if (!(keys & (MK_LBUTTON | MK_RBUTTON))) return DRAGDROP_S_DROP;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) override { return DRAGDROP_S_USEDEFAULTCURSORS; }
+
+ private:
+  LONG refs_ = 1;
 };
 
 // Self-test (no Explorer needed): reads the current offer back through the same COM interfaces
@@ -529,6 +657,33 @@ static LRESULT CALLBACK StaWndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     RunSelfTest();
     return 0;
   }
+  if (msg == WM_WB_DRAG) {
+    // Drag started in the app (mouse button still down on the UI thread). DoDragDrop runs here, with
+    // this thread's input attached to the UI thread's so it sees the button and takes the capture;
+    // the UI thread (Chromium, JavaScript) stays free to answer reads and to handle drops on the app.
+    Offer* o = reinterpret_cast<Offer*>(l);
+    DWORD ui = static_cast<DWORD>(w);
+    uint32_t id = o->id;
+    VDataObject* obj = new VDataObject(o);
+    int vk = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
+    DWORD effect = DROPEFFECT_NONE;
+    HRESULT hr = S_FALSE;
+    if (GetAsyncKeyState(vk) & 0x8000) {
+      bool attached = ui && ui != GetCurrentThreadId() && AttachThreadInput(GetCurrentThreadId(), ui, TRUE);
+      VDropSource* src = new VDropSource();
+      hr = DoDragDrop(obj, src, DROPEFFECT_COPY, &effect);
+      src->Release();
+      if (attached) AttachThreadInput(GetCurrentThreadId(), ui, FALSE);
+    }
+    obj->Release();  // Explorer keeps its own reference while it copies in the background
+    Request* r = new Request();
+    r->offer = id;
+    r->dragEnd = true;
+    r->effect = hr == DRAGDROP_S_DROP ? effect : 0;
+    r->hr = hr;
+    Post(r);
+    return 0;
+  }
   return DefWindowProcW(h, msg, w, l);
 }
 
@@ -577,6 +732,20 @@ static void CallJs(napi_env env, napi_value cb, void*, void* data) {
   p_napi_create_object(env, &obj);
   if (r->selftest) {
     p_napi_set_named_property(env, obj, "selftest", Str(env, r->report));
+  } else if (r->dragEnd) {
+    p_napi_create_uint32(env, r->offer, &v);
+    p_napi_set_named_property(env, obj, "offer", v);
+    p_napi_set_named_property(env, obj, "dragEnd", Bool(env, true));
+    p_napi_create_uint32(env, r->effect, &v);
+    p_napi_set_named_property(env, obj, "effect", v);
+    p_napi_create_double(env, static_cast<double>(r->hr), &v);
+    p_napi_set_named_property(env, obj, "hr", v);
+  } else if (r->list) {
+    p_napi_create_uint32(env, r->reqId, &v);
+    p_napi_set_named_property(env, obj, "req", v);
+    p_napi_create_uint32(env, r->offer, &v);
+    p_napi_set_named_property(env, obj, "offer", v);
+    p_napi_set_named_property(env, obj, "list", Bool(env, true));
   } else {
     p_napi_create_uint32(env, r->reqId, &v);
     p_napi_set_named_property(env, obj, "req", v);
@@ -616,6 +785,29 @@ static bool GetNum(napi_env env, napi_value obj, const char* key, double* out) {
   return p_napi_get_named_property(env, obj, key, &v) == 0 && p_napi_get_value_double(env, v, out) == 0;
 }
 
+/** { name, size, mtime, dir }[] -> items; false on a bad name. */
+static bool ParseItems(napi_env env, napi_value arr, std::vector<VItem>* out) {
+  uint32_t n = 0;
+  p_napi_get_array_length(env, arr, &n);
+  for (uint32_t i = 0; i < n; i++) {
+    napi_value el, v;
+    p_napi_get_element(env, arr, i, &el);
+    VItem it;
+    double size = 0, mtime = 0;
+    bool dir = false;
+    if (p_napi_get_named_property(env, el, "name", &v) != 0 || !GetWString(env, v, &it.name) || it.name.empty() || it.name.size() >= MAX_PATH)
+      return false;
+    GetNum(env, el, "size", &size);
+    GetNum(env, el, "mtime", &mtime);
+    if (p_napi_get_named_property(env, el, "dir", &v) == 0) p_napi_get_value_bool(env, v, &dir);
+    it.size = static_cast<uint64_t>(size);
+    it.mtimeMs = static_cast<int64_t>(mtime);
+    it.dir = dir;
+    out->push_back(std::move(it));
+  }
+  return true;
+}
+
 // offerVirtual(offerId, marker, text, items: { name, size, mtime, dir }[]): true (applied asynchronously)
 static napi_value OfferVirtual(napi_env env, napi_callback_info info) {
   size_t argc = 4;
@@ -631,25 +823,9 @@ static napi_value OfferVirtual(napi_env env, napi_callback_info info) {
     delete o;
     return Throw(env, "marker and text must be strings");
   }
-  uint32_t n = 0;
-  p_napi_get_array_length(env, argv[3], &n);
-  for (uint32_t i = 0; i < n; i++) {
-    napi_value el, v;
-    p_napi_get_element(env, argv[3], i, &el);
-    VItem it;
-    double size = 0, mtime = 0;
-    bool dir = false;
-    if (p_napi_get_named_property(env, el, "name", &v) != 0 || !GetWString(env, v, &it.name) || it.name.empty() || it.name.size() >= MAX_PATH) {
-      delete o;
-      return Throw(env, "item names must be non-empty and shorter than MAX_PATH");
-    }
-    GetNum(env, el, "size", &size);
-    GetNum(env, el, "mtime", &mtime);
-    if (p_napi_get_named_property(env, el, "dir", &v) == 0) p_napi_get_value_bool(env, v, &dir);
-    it.size = static_cast<uint64_t>(size);
-    it.mtimeMs = static_cast<int64_t>(mtime);
-    it.dir = dir;
-    o->items.push_back(std::move(it));
+  if (!ParseItems(env, argv[3], &o->items)) {
+    delete o;
+    return Throw(env, "item names must be non-empty and shorter than MAX_PATH");
   }
   if (!EnsureSta()) {
     delete o;
@@ -677,6 +853,50 @@ static napi_value Respond(napi_env env, napi_callback_info info) {
   if (it == g_pending.end()) return Bool(env, false);  // timed out or cancelled meanwhile
   Request* r = it->second;
   if (ok) r->data.assign(static_cast<char*>(data), static_cast<char*>(data) + len);
+  else r->failed = true;
+  SetEvent(r->done);
+  return Bool(env, true);
+}
+
+// startDrag(offerId, marker, text): drags virtual files (items asked later with { req, offer, list });
+// must be called from the UI thread while the mouse button is down. The end arrives as { offer, dragEnd, effect }.
+static napi_value StartDrag(napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value argv[3] = {nullptr, nullptr, nullptr};
+  p_napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  if (argc < 3) return Throw(env, "startDrag(id, marker, text)");
+  if (!g_tsfn) return Throw(env, "setVirtualHandler first");
+  Offer* o = new Offer();
+  p_napi_get_value_uint32(env, argv[0], &o->id);
+  o->drag = true;
+  o->lazy = true;
+  if (!GetWString(env, argv[1], &o->marker) || !GetWString(env, argv[2], &o->text)) {
+    delete o;
+    return Throw(env, "marker and text must be strings");
+  }
+  if (!EnsureSta() || !PostMessageW(g_staWnd, WM_WB_DRAG, GetCurrentThreadId(), reinterpret_cast<LPARAM>(o))) {
+    delete o;
+    return Throw(env, "cannot start the drag");
+  }
+  return Bool(env, true);
+}
+
+// respondList(req, items | null): answers a list request of a drag offer (null = cannot list)
+static napi_value RespondList(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2] = {nullptr, nullptr};
+  p_napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  uint32_t req = 0;
+  if (argc < 2 || p_napi_get_value_uint32(env, argv[0], &req) != 0) return Throw(env, "respondList(req, items)");
+  bool isArray = false;
+  p_napi_is_array(env, argv[1], &isArray);
+  std::vector<VItem> items;
+  bool ok = isArray && ParseItems(env, argv[1], &items);
+  std::lock_guard<std::mutex> l(g_mu);
+  auto it = g_pending.find(req);
+  if (it == g_pending.end()) return Bool(env, false);
+  Request* r = it->second;
+  if (ok) r->items = std::move(items);
   else r->failed = true;
   SetEvent(r->done);
   return Bool(env, true);
@@ -878,7 +1098,7 @@ extern "C" __declspec(dllexport) napi_value napi_register_module_v1(napi_env env
              {"readMarker", ReadMarker}, {"hasFiles", HasFiles},   {"sequence", Sequence},
              {"protect", Protect},       {"unprotect", Unprotect},
              {"setVirtualHandler", SetVirtualHandler}, {"offerVirtual", OfferVirtual}, {"respond", Respond},
-             {"virtualStatus", VirtualStatus}, {"selfTest", SelfTest}};
+             {"virtualStatus", VirtualStatus}, {"selfTest", SelfTest}, {"startDrag", StartDrag}, {"respondList", RespondList}};
   for (const Fn& f : fns) {
     napi_value fn;
     p_napi_create_function(env, f.name, strlen(f.name), f.cb, nullptr, &fn);

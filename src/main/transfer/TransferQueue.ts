@@ -78,12 +78,14 @@ export class TransferQueue {
   private maxParallel = 2
   private autoRetry = 3
   private tempName = true
+  private compress = false
   private pausedAll = false
 
   constructor(private readonly deps: QueueDeps) {}
 
-  setLimits(limits: { maxParallel: number; autoRetry: number; tempName?: boolean }): void {
+  setLimits(limits: { maxParallel: number; autoRetry: number; tempName?: boolean; compress?: boolean }): void {
     this.tempName = limits.tempName !== false
+    this.compress = limits.compress === true
     this.maxParallel = Math.max(1, Math.min(16, Math.floor(limits.maxParallel) || 1))
     this.autoRetry = Math.max(0, Math.min(10, Math.floor(limits.autoRetry)))
     for (const j of this.jobs) if (!FINISHED.includes(j.item.state)) j.item.maxAttempts = this.autoRetry + 1
@@ -289,6 +291,7 @@ export class TransferQueue {
           signal: job.ac.signal,
           resume: job.resume,
           tempName: this.tempName,
+          compress: this.compress,
           onProgress: (p) => this.onProgress(job, p),
           onConflict: (q: ConflictQuestion) =>
             this.deps.askConflict({ ...q, sourceLabel: job.item.sourceLabel, targetLabel: job.item.targetLabel })

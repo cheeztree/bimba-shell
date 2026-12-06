@@ -24,6 +24,20 @@ const ALL_COLUMNS: ColumnId[] = ['name', 'size', 'type', 'mtime', 'perms', 'owne
 /** Remote files dragged between panels (local files go through Windows: see onRowDragStart). */
 const DRAG_MIME = 'application/x-sshwb'
 let internalDrag: { ref: FsRef; paths: string[] } | null = null
+/**
+ * Remote files are dragged by Windows as virtual files, so they can also be dropped in Explorer.
+ * Inside the app that drag shows up as plain text: while it lasts, internalDrag says what it carries.
+ */
+let windowsDrag = false
+let canRemoteDrag = false
+void window.workbench.invoke('drag:canRemote').then(
+  (v) => (canRemoteDrag = v),
+  () => undefined
+)
+window.workbench.on('drag:ended', () => {
+  windowsDrag = false
+  internalDrag = null
+})
 const sameRef = (a: FsRef, b: FsRef): boolean =>
   a.kind === b.kind && (a.kind === 'local' || (b.kind === 'remote' && a.sessionId === b.sessionId))
 
@@ -107,6 +121,9 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
+  const innerRef = useRef<HTMLDivElement>(null)
+  /** Selection rectangle being drawn (content coordinates of the list). */
+  const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null)
 
   // Remote "" resolves to the home folder: adopt the canonical path without a history entry.
   useEffect(() => {
@@ -429,6 +446,71 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
     }
   }
 
+  // ---- selection rectangle (like Explorer): drag from anywhere except a file name ----
+  const onListPointerDown = (e: React.PointerEvent): void => {
+    if (e.button !== 0 || renaming) return
+    const t = e.target as HTMLElement
+    if (t.closest('.fp-grab, input, button, select')) return
+    const inner = innerRef.current
+    const list = scrollRef.current
+    if (!inner || !list) return
+    const toContent = (cx: number, cy: number): { x: number; y: number } => {
+      const r = inner.getBoundingClientRect()
+      return { x: Math.max(0, Math.min(r.width, cx - r.left)), y: Math.max(0, Math.min(r.height, cy - r.top)) }
+    }
+    const additive = e.ctrlKey || e.metaKey
+    const onEmpty = !t.closest('.fp-row')
+    if (onEmpty && !additive) setSelected(new Set())
+    const base = additive ? new Set(selected) : new Set<string>()
+    const start = toContent(e.clientX, e.clientY)
+    const x0 = e.clientX
+    const y0 = e.clientY
+    let last = { x: e.clientX, y: e.clientY }
+    let drawing = false
+    const update = (): void => {
+      const p = toContent(last.x, last.y)
+      setMarquee({ x0: start.x, y0: start.y, x1: p.x, y1: p.y })
+      const top = Math.min(start.y, p.y)
+      const bottom = Math.max(start.y, p.y)
+      const lo = Math.max(0, Math.floor(top / ROW_H))
+      const hi = Math.min(rows.length - 1, Math.floor(Math.max(top, bottom - 1) / ROW_H))
+      const next = new Set(base)
+      for (let i = lo; i <= hi; i++) if (rows[i] && rows[i].name !== '..') next.add(rows[i].name)
+      setSelected(next)
+      const edge = rows[p.y >= start.y ? hi : lo]
+      if (edge) setFocusName(edge.name)
+    }
+    // scrolls while the pointer is above or below the list
+    const timer = setInterval(() => {
+      if (!drawing) return
+      const r = list.getBoundingClientRect()
+      const d = last.y < r.top ? last.y - r.top : last.y > r.bottom ? last.y - r.bottom : 0
+      if (!d) return
+      list.scrollTop += Math.max(-40, Math.min(40, d))
+      update()
+    }, 30)
+    const move = (ev: PointerEvent): void => {
+      last = { x: ev.clientX, y: ev.clientY }
+      if (!drawing && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return
+      if (!drawing) {
+        drawing = true
+        pendingSingle.current = null
+        window.getSelection()?.removeAllRanges()
+      }
+      update()
+    }
+    const end = (): void => {
+      clearInterval(timer)
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+      if (drawing) setMarquee(null)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+  }
+
   // ---- drag & drop ----
   const pendingSingle = useRef<string | null>(null)
   const [dropTarget, setDropTarget] = useState<{ dir: string; row: string | null } | null>(null)
@@ -451,6 +533,12 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
       return
     }
     internalDrag = { ref: fsRef, paths }
+    if (canRemoteDrag) {
+      e.preventDefault()
+      windowsDrag = true
+      window.workbench.send('drag:remote', fsRef, paths)
+      return
+    }
     e.dataTransfer.effectAllowed = 'copyMove'
     e.dataTransfer.setData(DRAG_MIME, JSON.stringify(internalDrag))
     e.dataTransfer.setData('text/plain', paths.join('\n'))
@@ -459,7 +547,7 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
   /** Folder a drop at this point would land in, or null if this drag can't be dropped here. */
   const dropAt = (e: React.DragEvent): { dir: string; row: string | null } | null => {
     const types = e.dataTransfer.types
-    const internal = types.includes(DRAG_MIME)
+    const internal = types.includes(DRAG_MIME) || (windowsDrag && !!internalDrag && !types.includes('Files'))
     if (!internal && !types.includes('Files')) return null
     const dir = listing?.path ?? path
     if (fsRef.kind === 'local' && dir === '') return null // drives list
@@ -478,6 +566,7 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
     e.preventDefault()
     // Files from Windows are always accepted as copy: answering "move" would make Explorer
     // delete the originals on its own while the queue is still copying. Shift-move is done by the queue.
+    // (Windows drags of remote files allow only copy; Shift still makes the queue move them.)
     e.dataTransfer.dropEffect = e.dataTransfer.types.includes(DRAG_MIME) && e.shiftKey ? 'move' : 'copy'
     if (t.dir !== dropTarget?.dir || t.row !== dropTarget?.row) setDropTarget(t)
   }
@@ -494,8 +583,8 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
     let source: FsRef
     let paths: string[]
     const raw = e.dataTransfer.getData(DRAG_MIME)
-    if (raw) {
-      const d = JSON.parse(raw) as { ref: FsRef; paths: string[] }
+    const d = raw ? (JSON.parse(raw) as { ref: FsRef; paths: string[] }) : windowsDrag ? internalDrag : null
+    if (d) {
       source = d.ref
       paths = d.paths
     } else {
@@ -664,6 +753,7 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
         role="grid"
         aria-label={`${props.title} ${shownPath}`}
         onKeyDown={onKeyDown}
+        onPointerDown={onListPointerDown}
         onContextMenu={rowMenu}
         onDragOver={onListDragOver}
         onDragLeave={onListDragLeave}
@@ -672,7 +762,18 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
         {!listing && loading && <div className="fp-empty">Caricamento…</div>}
         {!listing && error && <div className="fp-empty error-text">{error}</div>}
         {listing && rows.length === 0 && <div className="fp-empty">Cartella vuota</div>}
-        <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+        <div ref={innerRef} style={{ height: Math.max(virtualizer.getTotalSize(), 1), minHeight: '100%', position: 'relative' }}>
+          {marquee && (
+            <div
+              className="fp-marquee"
+              style={{
+                left: Math.min(marquee.x0, marquee.x1),
+                top: Math.min(marquee.y0, marquee.y1),
+                width: Math.abs(marquee.x1 - marquee.x0),
+                height: Math.abs(marquee.y1 - marquee.y0)
+              }}
+            />
+          )}
           {virtualizer.getVirtualItems().map((v) => {
             const r = rows[v.index]
             const isSel = selected.has(r.name)
@@ -683,7 +784,6 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
                 className={`fp-row ${isSel ? 'sel' : ''} ${isFocus && active ? 'focus' : ''} ${r.hidden ? 'hidden-file' : ''} ${cut && cut.dir === shownPath && cut.names.has(r.name) ? 'cut' : ''} ${dropTarget?.row === r.name ? 'drop-row' : ''}`}
                 style={{ transform: `translateY(${v.start}px)`, gridTemplateColumns: grid }}
                 data-name={r.name}
-                draggable={r.name !== '..' && renaming !== r.name}
                 onDragStart={(e) => onRowDragStart(e, r)}
                 onDragEnd={() => (internalDrag = null)}
                 onClick={() => onRowClick(r.name)}
@@ -819,8 +919,18 @@ function Cell({ col, entry, renaming, onRename }: { col: ColumnId; entry: FileEn
     case 'name':
       return (
         <span className="fp-name">
-          <FileIcon entry={entry} />
-          {renaming ? <RenameInput initial={entry.name} onDone={onRename} /> : <span className="fp-name-text">{entry.name}</span>}
+          {renaming ? (
+            <>
+              <FileIcon entry={entry} />
+              <RenameInput initial={entry.name} onDone={onRename} />
+            </>
+          ) : (
+            // only the icon and the name start a file drag; elsewhere the mouse draws a selection rectangle
+            <span className="fp-grab" draggable={entry.name !== '..'}>
+              <FileIcon entry={entry} />
+              <span className="fp-name-text">{entry.name}</span>
+            </span>
+          )}
         </span>
       )
     case 'size':

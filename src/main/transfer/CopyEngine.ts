@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises'
 import type { FileEntry } from '@shared/ipc'
 import { decideConflict, isSameOrInside, remoteCopyCommand, uniqueName, type ConflictAction } from '@shared/clipboard'
 import { mapLimit, type FileSystem } from '../fs/FileSystem'
+import { downloadCompressed } from './compressedDownload'
 
 export interface Endpoint {
   fs: FileSystem
@@ -14,6 +15,8 @@ export interface Endpoint {
   host: string
   /** Runs a command on the server (remote endpoints only). */
   exec?: (command: string) => Promise<{ stdout: string; stderr: string; code: number | null }>
+  /** Runs a command and streams its output (remote endpoints only): compressed folder downloads. */
+  execStream?: (command: string) => Promise<{ stdout: Readable; done: Promise<{ code: number | null; stderr: string }>; close(): void }>
 }
 
 export interface ConflictQuestion {
@@ -71,6 +74,11 @@ export interface CopyHooks {
    * name (for servers/apps that dislike renames); no resume, and an interrupted file is deleted.
    */
   tempName?: boolean
+  /**
+   * Downloads of new folders travel compressed: `tar -cz` on the server, extracted here while it arrives.
+   * Falls back to the normal transfer if the server can't (no shell or no tar).
+   */
+  compress?: boolean
 }
 
 export interface CopyResult {
@@ -314,6 +322,35 @@ export async function copyItems(req: CopyRequest, hooks: CopyHooks): Promise<Cop
   const dirsToMake: { path: string; fresh: boolean }[] = []
   const incomplete = new Set<number>() // top-level items with something skipped/failed: never delete on move
 
+  const progress: CopyProgress = { bytesDone: 0, bytesTotal: 0, filesDone: 0, filesTotal: 0 }
+  let lastEmit = 0
+  const emit = (force = false): void => {
+    const now = Date.now()
+    if (!force && now - lastEmit < 100) return
+    lastEmit = now
+    hooks.onProgress?.({ ...progress })
+  }
+
+  // ---- Compressed download of new folders (tar.gz streamed from the server) ------------------------
+  const compressed = new Set<number>()
+  if (hooks.compress && source.execStream && source.fs.separator === '/' && target.host === 'local') {
+    for (let i = 0; i < pending.length; i++) {
+      const { top, dst, mode } = pending[i]
+      if (!isDir(top) || mode !== 'new' || rs.done.has(top.path)) continue
+      checkAbort()
+      const r = await downloadCompressed(source, top.path, dst, { signal: hooks.signal, tempName: hooks.tempName, progress, emit }).catch(
+        (e: unknown) => {
+          throw hooks.signal?.aborted ? new CopyCancelledError() : e
+        }
+      )
+      if (r === 'unsupported') continue // normal transfer below
+      compressed.add(i)
+      if (r.errors.length || r.skipped) incomplete.add(i)
+      result.errors.push(...r.errors)
+      result.skipped += r.skipped
+    }
+  }
+
   const walk = async (dir: FileEntry, dstDir: string, top: number, fresh: boolean): Promise<void> => {
     checkAbort()
     const listing = await source.fs.list(dir.path)
@@ -357,6 +394,7 @@ export async function copyItems(req: CopyRequest, hooks: CopyHooks): Promise<Cop
 
   for (let i = 0; i < pending.length; i++) {
     const { top, dst, mode } = pending[i]
+    if (compressed.has(i)) continue
     if (isDir(top)) {
       if (mode === 'new') dirsToMake.push({ path: dst, fresh: true })
       await walk(top, dst, i, mode === 'new')
@@ -366,19 +404,8 @@ export async function copyItems(req: CopyRequest, hooks: CopyHooks): Promise<Cop
     }
   }
 
-  const progress: CopyProgress = {
-    bytesDone: 0,
-    bytesTotal: files.reduce((n, f) => n + f.src.size, 0),
-    filesDone: 0,
-    filesTotal: files.length
-  }
-  let lastEmit = 0
-  const emit = (force = false): void => {
-    const now = Date.now()
-    if (!force && now - lastEmit < 100) return
-    lastEmit = now
-    hooks.onProgress?.({ ...progress })
-  }
+  progress.bytesTotal += files.reduce((n, f) => n + f.src.size, 0)
+  progress.filesTotal += files.length
   emit(true)
 
   for (const d of dirsToMake) {
