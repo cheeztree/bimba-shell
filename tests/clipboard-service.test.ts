@@ -7,7 +7,7 @@ import type { PasteOutcome, QueueItem } from '@shared/ipc'
 import { ClipboardService } from '../src/main/clipboard/ClipboardService'
 import { TransferQueue } from '../src/main/transfer/TransferQueue'
 import type { ConflictReply } from '../src/main/transfer/CopyEngine'
-import type { NativeClipboard } from '../src/main/clipboard/nativeClipboard'
+import type { NativeClipboard, NativeVirtual } from '../src/main/clipboard/nativeClipboard'
 import { LocalFs } from '../src/main/fs/LocalFs'
 
 /** Simulates the Windows clipboard: one owner at a time, like the real one. */
@@ -15,6 +15,7 @@ class FakeWinClipboard implements NativeClipboard {
   loaded = true
   lastError: string | undefined
   dpapi = null
+  virtual: NativeVirtual | null = null
   denied = false
   data: { files?: string[]; move?: boolean; marker?: string; text?: string } = {}
   seq = 1
@@ -189,5 +190,59 @@ describe('ClipboardService', () => {
     expect([...items.values()].at(-1)).toMatchObject({ title: 'Preparazione per Esplora file', state: 'done', direction: 'down' })
     // our own staged copy is still recognised as ours: Ctrl+V in the app copies from the remote source
     expect(svc.status()).toMatchObject({ source: 'internal', count: 2 })
+  })
+
+  it('remote Ctrl+C is offered at once as virtual files; Explorer reads bytes on demand, no staging', async () => {
+    type Handler = Parameters<NativeVirtual['setHandler']>[0]
+    let handler: Handler = () => {}
+    let current = { offer: 0, hr: 0, owned: false }
+    const offered: { id: number; marker: string; items: { name: string; dir: boolean; size: number }[] }[] = []
+    const replies = new Map<number, Buffer | null>()
+    win.virtual = {
+      setHandler: (fn) => ((handler = fn), true),
+      offer: (id, marker, text, list) => {
+        offered.push({ id, marker, items: list })
+        win.data = { marker, text }
+        win.seq++
+        current = { offer: id, hr: 0, owned: true }
+        return true
+      },
+      respond: (req, data) => void replies.set(req, data),
+      status: () => current,
+      selfTest: () => true
+    }
+    const opened: string[] = []
+    svc = new ClipboardService({
+      native: win,
+      readText: async () => win.data.text ?? '',
+      writeText: (t) => win.external({ text: t }),
+      endpoint: () => ({ fs: lfs, host: 'local' }),
+      queue,
+      stagingDir: join(work, 'staging'),
+      openRemote: async (_ref, path) => {
+        opened.push(path)
+        const buf = readFileSync(path)
+        return { read: async (o, l) => buf.subarray(o, o + l), close: () => {} }
+      }
+    })
+    mkdirSync(join(work, 'src', 'dir'))
+    writeFileSync(join(work, 'src', 'dir', 'c.txt'), 'CCC')
+    const remoteLike = { kind: 'remote', sessionId: 's1' } as const
+    svc.copy(remoteLike, [join(work, 'src', 'b.txt'), join(work, 'src', 'dir')], false)
+    await svc.prepareExplorer(false) // returns once the offer is on the clipboard: nothing downloaded
+    expect(offered).toHaveLength(1)
+    expect(offered[0].items.map((i) => i.name)).toEqual(['b.txt', 'dir', 'dir' + String.fromCharCode(92) + 'c.txt'])
+    expect(items.size).toBe(0) // no queue item, no staging
+    expect(svc.status()).toMatchObject({ source: 'internal', count: 2 })
+    // Explorer pastes: reads item 2 (dir\c.txt) in two pieces, then closes it
+    handler({ req: 1, offer: 1, index: 2, offset: 0, length: 2, close: false })
+    handler({ req: 2, offer: 1, index: 2, offset: 2, length: 10, close: false })
+    handler({ req: 3, offer: 1, index: 1, offset: 0, length: 10, close: false }) // a folder has no bytes
+    await new Promise((r) => setTimeout(r, 50))
+    expect(replies.get(1)?.toString()).toBe('CC')
+    expect(replies.get(2)?.toString()).toBe('C')
+    expect(replies.get(3)).toBeNull()
+    expect(opened).toEqual([join(work, 'src', 'dir', 'c.txt')]) // opened once for both reads
+    handler({ req: 4, offer: 1, index: 2, offset: 0, length: 0, close: true })
   })
 })

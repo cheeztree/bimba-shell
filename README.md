@@ -117,9 +117,12 @@ F4 (o doppio clic) su un file remoto lo scarica in `data/cache/edit/` e lo apre 
 
 - Tra pannelli locale/remoto, tra due server, nello stesso server (`cp -a` / `mv` sul server; se l'account è solo SFTP i file passano dall'app).
 - Da Esplora file: copia (o taglia) i file in Esplora, poi Ctrl+V in un pannello.
-- Verso Esplora file: i file locali copiati nell'app si incollano direttamente in Esplora. I file remoti vengono
-  prima scaricati in `data\cache\clipboard`: in automatico quando passi a un'altra finestra (fino a 100 MB),
-  oppure con il menu contestuale "Copia per Esplora file".
+- Verso Esplora file: i file locali copiati nell'app si incollano direttamente in Esplora. I file e le cartelle
+  remoti copiati con Ctrl+C si incollano subito in Esplora come "file virtuali": non c'è attesa né coda, è Esplora
+  a mostrare l'avanzamento e i byte arrivano via SFTP mentre copia. Solo se Windows rifiuta gli appunti (o la
+  selezione supera 20.000 elementi o percorsi di 259 caratteri) si torna al vecchio modo: download in
+  `data\cache\clipboard`, in automatico quando passi a un'altra finestra (fino a 100 MB) o con il menu contestuale
+  "Copia per Esplora file". Ctrl+X su file remoti usa sempre il vecchio modo.
 - Testo negli appunti che è un percorso (`C:\...`, `/var/www`, `file://`, `sftp://`): Ctrl+V apre quella cartella.
 - Ctrl+Shift+C copia i nomi, Ctrl+Alt+C i percorsi completi, Ctrl+[ / Ctrl+] il percorso del pannello locale / remoto.
 

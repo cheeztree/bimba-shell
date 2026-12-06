@@ -8,8 +8,10 @@
 //  - a path copied as text opens that folder on Ctrl+V.
 // The clipboard sequence number and the marker tell "still our copy" apart from "someone copied
 // something else since". Pastes become items of the transfer queue.
-// Remote -> Explorer (MVP): the remote files are first downloaded to a temp folder inside the portable
-// data folder, then offered to Explorer as CF_HDROP. Virtual files (CFSTR_FILEDESCRIPTOR) come later.
+// Remote -> Explorer: right after Ctrl+C the remote files are offered as virtual files
+// (CFSTR_FILEDESCRIPTOR / CFSTR_FILECONTENTS, see virtualFiles.ts): Ctrl+V in Explorer works at once and
+// Explorer pulls the bytes over SFTP while it copies. Fallback (older addon, huge trees, names too long):
+// download to a temp folder inside the data folder, then offer the files as CF_HDROP.
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
@@ -17,7 +19,8 @@ import type { ClipboardStatus, FsRef, PasteOutcome } from '@shared/ipc'
 import { parseClipboardPath } from '@shared/clipboard'
 import type { Endpoint } from '../transfer/CopyEngine'
 import type { TransferQueue } from '../transfer/TransferQueue'
-import type { NativeClipboard } from './nativeClipboard'
+import type { NativeClipboard, VirtualRequest } from './nativeClipboard'
+import { buildVirtualItems, PrefetchReader, type RemoteFile, type VirtualItem } from './virtualFiles'
 
 export interface ClipboardDeps {
   native: NativeClipboard
@@ -28,6 +31,8 @@ export interface ClipboardDeps {
   queue: TransferQueue
   /** Folder for remote files staged for Explorer (inside the data folder: the app is portable). */
   stagingDir: string
+  /** Opens a remote file for reading (virtual files for Explorer). */
+  openRemote?(ref: FsRef, path: string): Promise<RemoteFile>
 }
 
 interface InternalClip {
@@ -41,6 +46,8 @@ interface InternalClip {
   autoChecked: boolean
   /** Clipboard sequence number right after our write: unchanged = nobody copied anything since. */
   seq: number | undefined
+  /** Being / been offered to Explorer as virtual files: resolves true once on the clipboard. */
+  virtual?: Promise<boolean>
 }
 
 /** Remote copies up to this size are staged for Explorer automatically when the window loses focus. */
@@ -49,8 +56,87 @@ const AUTO_STAGE_MAX_ENTRIES = 5000
 
 export class ClipboardService {
   private clip: InternalClip | null = null
+  /** Offers still readable by Explorer (a copy in progress keeps reading after the next Ctrl+C). */
+  private offers = new Map<number, { ref: FsRef; items: VirtualItem[] }>()
+  private readers = new Map<string, Promise<PrefetchReader>>()
+  private nextOffer = 1
+  private selfTestWaiters: ((report: string) => void)[] = []
 
-  constructor(private readonly deps: ClipboardDeps) {}
+  constructor(private readonly deps: ClipboardDeps) {
+    deps.native.virtual?.setHandler((r) => {
+      if ('selftest' in r) this.selfTestWaiters.splice(0).forEach((w) => w(r.selftest))
+      else void this.onVirtual(r)
+    })
+  }
+
+  /** Explorer reads (or releases) a virtual file. Never throws: it runs from the native callback. */
+  private async onVirtual(r: VirtualRequest): Promise<void> {
+    const key = `${r.offer}:${r.index}`
+    if (r.close) {
+      const rd = this.readers.get(key)
+      this.readers.delete(key)
+      void rd?.then((x) => x.close(), () => undefined)
+      return
+    }
+    const v = this.deps.native.virtual!
+    try {
+      const offer = this.offers.get(r.offer)
+      const item = offer?.items[r.index]
+      if (!offer || !item || item.dir || !this.deps.openRemote) throw new Error('unknown virtual file')
+      let rd = this.readers.get(key)
+      if (!rd) {
+        rd = this.deps.openRemote(offer.ref, item.path).then((file) => new PrefetchReader(file, item.size))
+        rd.catch(() => this.readers.delete(key))
+        this.readers.set(key, rd)
+      }
+      v.respond(r.req, await (await rd).read(r.offset, r.length))
+    } catch (e) {
+      console.warn('virtual file read:', (e as Error).message)
+      v.respond(r.req, null)
+    }
+  }
+
+  /** Lists the copied remote files and puts them on the clipboard as virtual files. */
+  private async offerVirtual(clip: InternalClip): Promise<boolean> {
+    const v = this.deps.native.virtual
+    if (!v || !this.deps.openRemote) return false
+    try {
+      const items = await buildVirtualItems(this.deps.endpoint(clip.ref).fs, clip.paths)
+      if (!items || this.clip !== clip || !this.stillOurs(clip)) return false
+      const id = this.nextOffer++
+      this.offers.set(id, { ref: clip.ref, items })
+      for (const old of [...this.offers.keys()].filter((k) => k <= id - 10)) this.offers.delete(old)
+      const ok = v.offer(id, clip.marker, clip.paths.join('\n'), items.map(({ name, size, mtime, dir }) => ({ name, size, mtime, dir })))
+      if (!ok) return false
+      // applied on the clipboard thread: wait for it, then remember the new sequence number
+      for (let i = 0; i < 50; i++) {
+        const st = v.status()
+        if (st && st.offer === id) {
+          if (st.hr < 0) {
+            console.warn(`virtual files: OleSetClipboard failed (0x${(st.hr >>> 0).toString(16)}), falling back to staging`)
+            return false
+          }
+          clip.seq = this.deps.native.sequence()
+          return true
+        }
+        await new Promise((r) => setTimeout(r, 20))
+      }
+      return false
+    } catch (e) {
+      console.warn('virtual files:', (e as Error).message)
+      return false
+    }
+  }
+
+  /** Test hook: reads the current virtual offer back through COM, like Explorer would. */
+  virtualSelfTest(): Promise<string> {
+    const v = this.deps.native.virtual
+    if (!v) return Promise.reject(new Error('virtual files not available'))
+    return new Promise((resolve, reject) => {
+      this.selfTestWaiters.push(resolve)
+      if (!v.selfTest()) reject(new Error('selfTest failed'))
+    })
+  }
 
   /** Removes files staged by previous runs. */
   async cleanStaging(keep?: string): Promise<void> {
@@ -66,7 +152,9 @@ export class ClipboardService {
     // If Windows refuses the clipboard, the internal copy still works inside the app.
     if (ref.kind === 'local') native.writeFiles(paths, move, marker)
     else native.writeMarker(marker, paths.join('\n'))
-    this.clip = { ref, paths: [...paths], move, marker, staged: false, autoChecked: false, seq: native.sequence() }
+    const clip: InternalClip = { ref, paths: [...paths], move, marker, staged: false, autoChecked: false, seq: native.sequence() }
+    this.clip = clip
+    if (ref.kind === 'remote' && !move) clip.virtual = this.offerVirtual(clip)
   }
 
   private resolveSource(): { kind: 'internal'; clip: InternalClip } | { kind: 'explorer'; files: string[]; move: boolean } | { kind: 'none' } {
@@ -120,6 +208,7 @@ export class ClipboardService {
   async prepareExplorer(auto: boolean): Promise<void> {
     const clip = this.clip
     if (!clip || clip.ref.kind !== 'remote' || clip.staged || clip.move || !this.deps.native.loaded) return
+    if (clip.virtual && (await clip.virtual)) return // already on the clipboard as virtual files
     if (auto) {
       if (clip.autoChecked) return
       clip.autoChecked = true

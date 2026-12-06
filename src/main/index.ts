@@ -7,6 +7,7 @@ import { normalizeTheme, WINDOW_BACKGROUND } from '@shared/theme'
 import { sanitizeRestore, type RestoreState } from '@shared/restore'
 import { readJson, writeJsonAtomic } from './storage/jsonFile'
 import { MonitorService } from './monitor/MonitorService'
+import { openSftpFile } from './clipboard/virtualFiles'
 import { redirectElectronPaths, resolveDataPaths } from './paths'
 import { PromptBroker } from './PromptBroker'
 import { SessionManager } from './SessionManager'
@@ -98,7 +99,18 @@ const clip = new ClipboardService({
   writeText: (t) => void clipboard.writeText(t).catch((e) => console.warn('clipboard.writeText:', e)),
   endpoint: endpointFor,
   queue,
-  stagingDir: join(paths.cache, 'clipboard')
+  stagingDir: join(paths.cache, 'clipboard'),
+  // virtual files for Explorer: each file Explorer copies gets its own pooled SFTP channel
+  openRemote: async (ref, path) => {
+    if (ref.kind !== 'remote') throw new Error('not a remote file')
+    const lease = await sessions.leaseTransfer(ref.sessionId)
+    try {
+      return await openSftpFile(lease.sftp, path, () => lease.release())
+    } catch (e) {
+      lease.release()
+      throw e
+    }
+  }
 })
 void clip.cleanStaging()
 
@@ -287,6 +299,7 @@ handle('clip:copy', (ref, paths, move) => clip.copy(ref, paths, move))
 handle('clip:paste', (ref, destDir) => clip.paste(ref, destDir))
 handle('clip:prepareExplorer', () => clip.prepareExplorer(false))
 handle('clip:status', () => clip.status())
+handle('clip:virtualSelfTest', () => clip.virtualSelfTest())
 handle('clip:writeText', (text) => clip.writeText(text))
 handle('clip:readText', async () => (await clipboard.readText()) ?? '')
 handle('queue:add', (req) => queue.add(req).id)

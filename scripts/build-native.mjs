@@ -31,7 +31,7 @@ const cl = [
   `"${src}"`,
   `/Fe:"${out}"`,
   `/Fo:"${join(outDir, 'wbclip.obj')}"`,
-  '/link /NOLOGO user32.lib shell32.lib ole32.lib kernel32.lib crypt32.lib'
+  '/link /NOLOGO user32.lib shell32.lib ole32.lib uuid.lib kernel32.lib crypt32.lib'
 ].join(' ')
 execFileSync('cmd.exe', ['/d', '/s', '/c', `"call "${vcvars}" >nul && ${cl}"`], { stdio: 'inherit', windowsVerbatimArguments: true })
 console.log(`build-native: ${out}`)

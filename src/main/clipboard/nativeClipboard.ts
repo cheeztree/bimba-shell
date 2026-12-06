@@ -13,12 +13,44 @@ interface WbClip {
   /** DPAPI (CryptProtectData) for the current Windows user; older builds of the addon lack them. */
   protect?(data: Buffer): Buffer
   unprotect?(data: Buffer): Buffer
+  /** Virtual files for Explorer; older builds of the addon lack them. */
+  setVirtualHandler?(fn: (r: VirtualRequest | { selftest: string }) => void): true
+  offerVirtual?(id: number, marker: string, text: string, items: { name: string; size: number; mtime: number; dir: boolean }[]): true
+  respond?(req: number, data: Buffer | null): boolean
+  virtualStatus?(): VirtualStatus
+  selfTest?(): true
+}
+
+/** Explorer wants bytes of file `index` of offer `offer` (or released that stream: close). */
+export interface VirtualRequest {
+  req: number
+  offer: number
+  index: number
+  offset: number
+  length: number
+  close: boolean
+}
+export interface VirtualStatus {
+  /** Last offer put on the clipboard and the HRESULT of OleSetClipboard. */
+  offer: number
+  hr: number
+  /** The clipboard still holds our virtual offer. */
+  owned: boolean
+}
+export interface NativeVirtual {
+  setHandler(fn: (r: VirtualRequest | { selftest: string }) => void): boolean
+  offer(id: number, marker: string, text: string, items: { name: string; size: number; mtime: number; dir: boolean }[]): boolean
+  respond(req: number, data: Buffer | null): void
+  status(): VirtualStatus | undefined
+  selfTest(): boolean
 }
 
 export interface NativeClipboard {
   /** DPAPI for "Ricorda su questo PC"; null if the addon (or this function) isn't available. Throws on failure. */
   readonly dpapi: { protect(data: Buffer): Buffer; unprotect(data: Buffer): Buffer } | null
   readonly loaded: boolean
+  /** Virtual files (remote -> Explorer while downloading); null with an older addon. */
+  readonly virtual: NativeVirtual | null
   /** Last error from the addon (e.g. "Cannot open the clipboard (Windows error 5)"). */
   readonly lastError: string | undefined
   readFiles(): { files: string[]; move: boolean } | null | undefined
@@ -80,6 +112,17 @@ export function loadNativeClipboard(candidates: string[], log: (msg: string) => 
     get dpapi() {
       const a = addon
       return a?.protect && a.unprotect ? { protect: (d: Buffer) => a.protect!(d), unprotect: (d: Buffer) => a.unprotect!(d) } : null
+    },
+    get virtual(): NativeVirtual | null {
+      const a = addon
+      if (!a?.setVirtualHandler || !a.offerVirtual || !a.respond) return null
+      return {
+        setHandler: (fn) => call(() => a.setVirtualHandler!(fn)) === true,
+        offer: (id, marker, text, items) => call(() => a.offerVirtual!(id, marker, text, items)) === true,
+        respond: (req, data) => void call(() => a.respond!(req, data)),
+        status: () => call(() => a.virtualStatus!()),
+        selfTest: () => call(() => a.selfTest!()) === true
+      }
     },
     readFiles: () => call((a) => a.readFiles()),
     writeFiles: (paths, move, marker) => call((a) => a.writeFiles(paths, move, marker)) === true,

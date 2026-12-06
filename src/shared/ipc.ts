@@ -389,6 +389,8 @@ export interface InvokeChannels {
   'clip:writeText': (text: string) => void
   /** Plain text on the Windows clipboard (terminal paste). */
   'clip:readText': () => string
+  /** Diagnostics: reads the current virtual-file offer back through COM, like Explorer (JSON report). */
+  'clip:virtualSelfTest': () => string
   /** Drag & drop and any other transfer: adds a queue item, returns its id. */
   'queue:add': (req: TransferRequest) => string
   'queue:list': () => QueueItem[]
@@ -478,7 +480,7 @@ export const INVOKE_CHANNELS = [
   'ssh:connect', 'ssh:disconnect', 'term:open', 'prompt:respond', 'app:info', 'dialog:openFile',
   'fs:list', 'fs:home', 'fs:stat', 'fs:mkdir', 'fs:rename', 'fs:delete', 'fs:chmod', 'fs:complete',
   'settings:get', 'settings:set', 'ssh:hostId',
-  'clip:copy', 'clip:paste', 'clip:prepareExplorer', 'clip:status', 'clip:writeText', 'clip:readText',
+  'clip:copy', 'clip:paste', 'clip:prepareExplorer', 'clip:status', 'clip:writeText', 'clip:readText', 'clip:virtualSelfTest',
   'queue:add', 'queue:list', 'queue:action', 'queue:pauseAll', 'queue:clearFinished',
   'vault:status', 'vault:create', 'vault:unlock', 'vault:lock', 'vault:change', 'vault:forget', 'vault:reset',
   'saved:list', 'saved:save', 'saved:delete', 'saved:move', 'saved:duplicate', 'saved:folder', 'saved:connect',

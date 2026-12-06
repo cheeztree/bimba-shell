@@ -4,4 +4,4 @@ release/
 data/
 *.log
 .vitest-tmp/
-native/
+/native/
