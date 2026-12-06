@@ -1,0 +1,674 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import type { ColumnId, FileEntry, FsRef } from '@shared/ipc'
+import { invalidate, useDirectory } from '../../state/dirCache'
+import { updateLayout, updateSettings, useSettings } from '../../state/settings'
+import { crumbs, joinPath, parentPath, sepOf, validName } from '../../lib/paths'
+import { formatDate, formatSize, isDirLike, permString, typeLabel } from '../../lib/format'
+import { ContextMenu, type MenuItem } from '../ContextMenu'
+import { ConfirmDialog, PropertiesDialog, TextPromptDialog } from './FileDialogs'
+
+const ROW_H = 24
+
+const COLUMNS: Record<ColumnId, { label: string; width: string; align?: 'right' }> = {
+  name: { label: 'Nome', width: 'minmax(120px, 1fr)' },
+  size: { label: 'Dimensione', width: '90px', align: 'right' },
+  type: { label: 'Tipo', width: '110px' },
+  mtime: { label: 'Modificato', width: '128px' },
+  perms: { label: 'Permessi', width: '96px' },
+  owner: { label: 'Proprietario', width: '110px' }
+}
+const ALL_COLUMNS: ColumnId[] = ['name', 'size', 'type', 'mtime', 'perms', 'owner']
+
+type SortDir = 1 | -1
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
+function compare(col: ColumnId, a: FileEntry, b: FileEntry): number {
+  switch (col) {
+    case 'size':
+      return a.size - b.size
+    case 'mtime':
+      return a.mtime - b.mtime
+    case 'type':
+      return collator.compare(typeLabel(a), typeLabel(b))
+    case 'perms':
+      return (a.mode ?? 0) - (b.mode ?? 0)
+    case 'owner':
+      return collator.compare(a.owner ?? '', b.owner ?? '')
+    default:
+      return collator.compare(a.name, b.name)
+  }
+}
+
+export interface FilePanelProps {
+  fsRef: FsRef
+  title: string
+  subtitle?: string
+  /** '' = home (remote) or drives list (local). */
+  initialPath: string
+  active: boolean
+  onActivate: () => void
+  /** Bookmark scope: 'local' or "user@host:port". */
+  bookmarkScope: string
+  /** Narrow panel (SFTP sidebar): fewer columns. */
+  compact?: boolean
+  /** Navigate here when it changes (terminal "follow" mode). */
+  followPath?: string | null
+  headerExtra?: React.ReactNode
+  onPathChange?: (path: string) => void
+  /** Called on keys the panel does not handle (e.g. Tab to switch panels). */
+  onUnhandledKey?: (e: React.KeyboardEvent) => boolean
+}
+
+type Dialog =
+  | { kind: 'delete'; entries: FileEntry[] }
+  | { kind: 'mkdir' }
+  | { kind: 'props'; entries: FileEntry[] }
+  | null
+
+export function FilePanel(props: FilePanelProps): React.JSX.Element {
+  const { fsRef, active, onActivate, compact, followPath, bookmarkScope } = props
+  const sep = sepOf(fsRef)
+  const settings = useSettings()
+  const { showHidden } = settings.layout
+  const columns = compact ? (['name', 'size', 'mtime'] as ColumnId[]) : settings.layout.columns
+
+  const [path, setPath] = useState(props.initialPath)
+  const [back, setBack] = useState<string[]>([])
+  const [forward, setForward] = useState<string[]>([])
+  const { listing, error, loading, refresh } = useDirectory(fsRef, path)
+
+  const [sort, setSort] = useState<{ col: ColumnId; dir: SortDir }>({ col: 'name', dir: 1 })
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [focusName, setFocusName] = useState<string | null>(null)
+  const [anchorName, setAnchorName] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
+  const searchTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
+  const [dialog, setDialog] = useState<Dialog>(null)
+  const [opError, setOpError] = useState<string | null>(null)
+  const [editingPath, setEditingPath] = useState(false)
+
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  // Remote "" resolves to the home folder: adopt the canonical path without a history entry.
+  useEffect(() => {
+    if (listing && listing.path !== path && path === '' && fsRef.kind === 'remote') setPath(listing.path)
+  }, [listing, path, fsRef.kind])
+
+  useEffect(() => props.onPathChange?.(path), [path]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const navigate = useCallback(
+    (to: string, opts: { history?: boolean; focus?: string } = {}) => {
+      if (to === path) return
+      if (opts.history !== false) {
+        setBack((b) => [...b.slice(-99), path])
+        setForward([])
+      }
+      setPath(to)
+      setSelected(new Set())
+      setFocusName(opts.focus ?? null)
+      setAnchorName(null)
+      setSearch('')
+      setRenaming(null)
+      setOpError(null)
+    },
+    [path]
+  )
+
+  // Follow the terminal's folder.
+  useEffect(() => {
+    if (followPath && followPath !== path) navigate(followPath)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [followPath])
+
+  const rows = useMemo(() => {
+    const list = (listing?.entries ?? []).filter((e) => showHidden || !e.hidden)
+    const { col, dir } = sort
+    list.sort((a, b) => {
+      const da = isDirLike(a) ? 0 : 1
+      const db = isDirLike(b) ? 0 : 1
+      if (da !== db) return da - db // folders first, always
+      return (compare(col, a, b) || collator.compare(a.name, b.name)) * dir
+    })
+    const parent = parentPath(sep, listing?.path ?? path)
+    if (parent !== null) {
+      list.unshift({ name: '..', path: parent, type: 'dir', size: 0, mtime: 0, hidden: false })
+    }
+    return list
+  }, [listing, showHidden, sort, sep, path])
+
+  const indexOf = useCallback((name: string | null) => (name === null ? -1 : rows.findIndex((r) => r.name === name)), [rows])
+  const focusIndex = Math.max(0, indexOf(focusName))
+
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_H,
+    overscan: 20
+  })
+
+  const focusRow = (i: number, extend = false, toggle = false): void => {
+    const idx = Math.max(0, Math.min(rows.length - 1, i))
+    const row = rows[idx]
+    if (!row) return
+    setFocusName(row.name)
+    virtualizer.scrollToIndex(idx, { align: 'auto' })
+    if (extend) {
+      const a = Math.max(0, indexOf(anchorName ?? focusName))
+      const [lo, hi] = a < idx ? [a, idx] : [idx, a]
+      setSelected(new Set(rows.slice(lo, hi + 1).filter((r) => r.name !== '..').map((r) => r.name)))
+    } else if (!toggle) {
+      setAnchorName(row.name)
+    }
+  }
+
+  // Focus the list when this panel becomes active.
+  useEffect(() => {
+    if (active && !editingPath && !dialog && !renaming) scrollRef.current?.focus({ preventScroll: true })
+  }, [active, editingPath, dialog, renaming])
+
+  const selectedEntries = (): FileEntry[] => {
+    const sel = rows.filter((r) => selected.has(r.name) && r.name !== '..')
+    if (sel.length) return sel
+    const f = rows[focusIndex]
+    return f && f.name !== '..' ? [f] : []
+  }
+
+  const open = (e: FileEntry): void => {
+    if (e.name === '..') {
+      const from = listing?.path ?? path
+      navigate(e.path, { focus: from.slice(from.lastIndexOf(sep) + 1) || undefined })
+    } else if (isDirLike(e)) navigate(e.path)
+    // files: open/edit comes with the external editor feature
+  }
+
+  const goUp = (): void => {
+    const parent = parentPath(sep, listing?.path ?? path)
+    if (parent !== null) open({ name: '..', path: parent, type: 'dir', size: 0, mtime: 0, hidden: false })
+  }
+
+  const run = async (fn: () => Promise<unknown>, refreshPaths: string[] = [listing?.path ?? path]): Promise<boolean> => {
+    setOpError(null)
+    try {
+      await fn()
+      return true
+    } catch (err) {
+      setOpError((err as Error).message.replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, ''))
+      return false
+    } finally {
+      refreshPaths.forEach((p) => invalidate(fsRef, p))
+    }
+  }
+
+  const doRename = async (entry: FileEntry, newName: string): Promise<void> => {
+    setRenaming(null)
+    const n = newName.trim()
+    if (!n || n === entry.name) return
+    const err = validName(sep, n)
+    if (err) return setOpError(err)
+    const dir = listing?.path ?? path
+    if (await run(() => window.workbench.invoke('fs:rename', fsRef, entry.path, joinPath(sep, dir, n)))) setFocusName(n)
+  }
+
+  const isBookmarked = settings.bookmarks.some((b) => b.scope === bookmarkScope && b.path === (listing?.path ?? path))
+  const toggleBookmark = (): void => {
+    const p = listing?.path ?? path
+    updateSettings((s) => ({
+      ...s,
+      bookmarks: isBookmarked
+        ? s.bookmarks.filter((b) => !(b.scope === bookmarkScope && b.path === p))
+        : [...s.bookmarks, { scope: bookmarkScope, path: p, label: p }]
+    }))
+  }
+
+  const copyText = (text: string): void => void navigator.clipboard.writeText(text)
+
+  const onKeyDown = (e: React.KeyboardEvent): void => {
+    if (renaming || dialog) return
+    const ctrl = e.ctrlKey || e.metaKey
+    const k = e.key
+    const pageRows = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? 240) / ROW_H) - 1)
+    let handled = true
+    if (k === 'ArrowDown') focusRow(focusIndex + 1, e.shiftKey, ctrl)
+    else if (k === 'ArrowUp') focusRow(focusIndex - 1, e.shiftKey, ctrl)
+    else if (k === 'PageDown') focusRow(focusIndex + pageRows, e.shiftKey)
+    else if (k === 'PageUp') focusRow(focusIndex - pageRows, e.shiftKey)
+    else if (k === 'Home') focusRow(0, e.shiftKey)
+    else if (k === 'End') focusRow(rows.length - 1, e.shiftKey)
+    else if (k === 'Enter' && !e.altKey) rows[focusIndex] && open(rows[focusIndex])
+    else if (k === 'Enter' && e.altKey) selectedEntries().length && setDialog({ kind: 'props', entries: selectedEntries() })
+    else if (k === 'Backspace' && search) setSearch((s) => s.slice(0, -1))
+    else if (k === 'Backspace' || (e.altKey && k === 'ArrowUp')) goUp()
+    else if (e.altKey && k === 'ArrowLeft') goBack()
+    else if (e.altKey && k === 'ArrowRight') goForward()
+    else if (k === 'Insert' || (k === ' ' && !search)) {
+      const r = rows[focusIndex]
+      if (r && r.name !== '..') toggleSel(r.name)
+      focusRow(focusIndex + 1)
+    } else if (ctrl && k.toLowerCase() === 'a') setSelected(new Set(rows.filter((r) => r.name !== '..').map((r) => r.name)))
+    else if (ctrl && e.altKey && k.toLowerCase() === 'h') updateLayout({ showHidden: !showHidden })
+    else if (ctrl && e.shiftKey && k.toLowerCase() === 'c') copyText(selectedEntries().map((x) => x.name).join('\r\n'))
+    else if (ctrl && e.altKey && k.toLowerCase() === 'c') copyText(selectedEntries().map((x) => x.path).join('\r\n'))
+    else if (ctrl && k.toLowerCase() === 'r') refresh()
+    else if (k === 'F5' && !props.onUnhandledKey) refresh()
+    else if (k === 'F2') {
+      const r = rows[focusIndex]
+      if (r && r.name !== '..') setRenaming(r.name)
+    } else if (k === 'F7') setDialog({ kind: 'mkdir' })
+    else if (k === 'F8' || k === 'Delete') {
+      const sel = selectedEntries()
+      if (sel.length) setDialog({ kind: 'delete', entries: sel })
+    } else if (k === 'Escape') {
+      if (search) setSearch('')
+      else setSelected(new Set())
+    } else if (k.length === 1 && !ctrl && !e.altKey) {
+      // incremental search: jump to the first name starting with the typed letters
+      const q = search + k.toLowerCase()
+      const i = rows.findIndex((r) => r.name.toLowerCase().startsWith(q))
+      if (i >= 0) {
+        setSearch(q)
+        focusRow(i)
+      }
+      clearTimeout(searchTimer.current)
+      searchTimer.current = setTimeout(() => setSearch(''), 1500)
+    } else handled = props.onUnhandledKey?.(e) ?? false
+    if (handled) {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+  }
+
+  const toggleSel = (name: string): void =>
+    setSelected((s) => {
+      const n = new Set(s)
+      if (n.has(name)) n.delete(name)
+      else n.add(name)
+      return n
+    })
+
+  const goBack = (): void => {
+    const prev = back.at(-1)
+    if (prev === undefined) return
+    setBack((b) => b.slice(0, -1))
+    setForward((f) => [path, ...f])
+    navigate(prev, { history: false })
+  }
+  const goForward = (): void => {
+    const next = forward[0]
+    if (next === undefined) return
+    setForward((f) => f.slice(1))
+    setBack((b) => [...b, path])
+    navigate(next, { history: false })
+  }
+
+  const onRowMouseDown = (e: React.MouseEvent, i: number): void => {
+    onActivate()
+    const r = rows[i]
+    if (e.button === 2) {
+      if (!selected.has(r.name)) {
+        setSelected(r.name === '..' ? new Set() : new Set([r.name]))
+        setFocusName(r.name)
+      }
+      return
+    }
+    if (e.shiftKey) focusRow(i, true)
+    else if (e.ctrlKey || e.metaKey) {
+      if (r.name !== '..') toggleSel(r.name)
+      setFocusName(r.name)
+      setAnchorName(r.name)
+    } else {
+      setSelected(r.name === '..' ? new Set() : new Set([r.name]))
+      setFocusName(r.name)
+      setAnchorName(r.name)
+    }
+  }
+
+  const rowMenu = (e: React.MouseEvent): void => {
+    e.preventDefault()
+    const sel = selectedEntries()
+    const one = sel.length === 1 ? sel[0] : null
+    const items: MenuItem[] = [
+      { label: 'Apri', shortcut: 'Invio', disabled: !one || !isDirLike(one), onClick: () => one && open(one) },
+      { separator: true },
+      { label: 'Copia nomi come testo', shortcut: 'Ctrl+Shift+C', disabled: !sel.length, onClick: () => copyText(sel.map((x) => x.name).join('\r\n')) },
+      { label: 'Copia percorsi completi', shortcut: 'Ctrl+Alt+C', disabled: !sel.length, onClick: () => copyText(sel.map((x) => x.path).join('\r\n')) },
+      { separator: true },
+      { label: 'Rinomina', shortcut: 'F2', disabled: !one, onClick: () => one && setRenaming(one.name) },
+      { label: 'Elimina', shortcut: 'F8', disabled: !sel.length, onClick: () => setDialog({ kind: 'delete', entries: sel }) },
+      { label: 'Nuova cartella', shortcut: 'F7', onClick: () => setDialog({ kind: 'mkdir' }) },
+      { separator: true },
+      { label: 'Aggiorna', shortcut: 'Ctrl+R', onClick: refresh },
+      { label: 'Proprietà e permessi', shortcut: 'Alt+Invio', disabled: !sel.length, onClick: () => setDialog({ kind: 'props', entries: sel }) }
+    ]
+    setMenu({ x: e.clientX, y: e.clientY, items })
+  }
+
+  const headerMenu = (e: React.MouseEvent): void => {
+    e.preventDefault()
+    if (compact) return
+    const items: MenuItem[] = ALL_COLUMNS.filter((c) => c !== 'name').map((c) => ({
+      label: COLUMNS[c].label,
+      checked: columns.includes(c),
+      onClick: () =>
+        updateLayout({
+          columns: columns.includes(c) ? columns.filter((x) => x !== c) : ALL_COLUMNS.filter((x) => x === c || columns.includes(x))
+        })
+    }))
+    setMenu({ x: e.clientX, y: e.clientY, items })
+  }
+
+  const grid = columns.map((c) => COLUMNS[c].width).join(' ')
+  const shownPath = listing?.path ?? path
+  const selEntries = rows.filter((r) => selected.has(r.name))
+  const selSize = selEntries.filter((r) => !isDirLike(r)).reduce((a, r) => a + r.size, 0)
+  const myBookmarks = settings.bookmarks.filter((b) => b.scope === bookmarkScope)
+
+  return (
+    <div ref={rootRef} className={`file-panel ${active ? 'active' : ''}`} onMouseDown={onActivate}>
+      <div className="fp-head">
+        <span className="fp-title">{props.title}</span>
+        {props.subtitle && <span className="fp-sub">{props.subtitle}</span>}
+        <span className="spacer" />
+        {loading && listing && <span className="fp-sync" title="Aggiornamento in corso">⟳</span>}
+        {props.headerExtra}
+      </div>
+      <div className="fp-nav">
+        <button className="icon" aria-label="Indietro (Alt+←)" title="Indietro (Alt+←)" disabled={!back.length} onClick={goBack}>
+          ←
+        </button>
+        <button className="icon" aria-label="Avanti (Alt+→)" title="Avanti (Alt+→)" disabled={!forward.length} onClick={goForward}>
+          →
+        </button>
+        <button className="icon" aria-label="Cartella superiore (Backspace)" title="Cartella superiore (Backspace)" onClick={goUp}>
+          ↑
+        </button>
+        <button className="icon" aria-label="Aggiorna (Ctrl+R)" title="Aggiorna (Ctrl+R)" onClick={refresh}>
+          ⟳
+        </button>
+        {editingPath ? (
+          <PathInput
+            fsRef={fsRef}
+            initial={shownPath}
+            onSubmit={(p) => {
+              setEditingPath(false)
+              if (p.trim()) navigate(p.trim())
+            }}
+            onCancel={() => setEditingPath(false)}
+          />
+        ) : (
+          <div className="breadcrumb" onDoubleClick={() => setEditingPath(true)} title="Doppio clic per scrivere un percorso">
+            {crumbs(sep, shownPath).map((c, i, all) => (
+              <span key={c.path + i} className="crumb">
+                <button className={i === all.length - 1 ? 'current' : ''} onClick={() => navigate(c.path)}>
+                  {c.label}
+                </button>
+                {i < all.length - 1 && c.label !== '/' && <span className="crumb-sep">›</span>}
+              </span>
+            ))}
+            <button className="crumb-edit" aria-label="Modifica percorso" onClick={() => setEditingPath(true)}>
+              ✎
+            </button>
+          </div>
+        )}
+        <button
+          className={`icon ${isBookmarked ? 'star-on' : ''}`}
+          aria-label="Preferiti"
+          title={isBookmarked ? 'Rimuovi dai preferiti' : 'Preferiti'}
+          onClick={(e) => {
+            const items: MenuItem[] = [
+              { label: isBookmarked ? 'Rimuovi questa cartella dai preferiti' : 'Aggiungi questa cartella ai preferiti', onClick: toggleBookmark },
+              ...(myBookmarks.length ? [{ separator: true } as MenuItem] : []),
+              ...myBookmarks.map((b) => ({ label: b.label, onClick: () => navigate(b.path) }))
+            ]
+            const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+            setMenu({ x: r.left, y: r.bottom + 2, items })
+          }}
+        >
+          ★
+        </button>
+      </div>
+
+      <div className="fp-cols" style={{ gridTemplateColumns: grid }} onContextMenu={headerMenu}>
+        {columns.map((c) => (
+          <button
+            key={c}
+            className={`fp-col ${COLUMNS[c].align === 'right' ? 'right' : ''}`}
+            onClick={() => setSort((s) => ({ col: c, dir: s.col === c ? ((-s.dir) as SortDir) : 1 }))}
+          >
+            {COLUMNS[c].label}
+            {sort.col === c ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}
+          </button>
+        ))}
+      </div>
+
+      <div
+        ref={scrollRef}
+        className="fp-list"
+        tabIndex={0}
+        role="grid"
+        aria-label={`${props.title} ${shownPath}`}
+        onKeyDown={onKeyDown}
+        onContextMenu={rowMenu}
+      >
+        {!listing && loading && <div className="fp-empty">Caricamento…</div>}
+        {!listing && error && <div className="fp-empty error-text">{error}</div>}
+        {listing && rows.length === 0 && <div className="fp-empty">Cartella vuota</div>}
+        <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+          {virtualizer.getVirtualItems().map((v) => {
+            const r = rows[v.index]
+            const isSel = selected.has(r.name)
+            const isFocus = v.index === focusIndex
+            return (
+              <div
+                key={r.name}
+                className={`fp-row ${isSel ? 'sel' : ''} ${isFocus && active ? 'focus' : ''} ${r.hidden ? 'hidden-file' : ''}`}
+                style={{ transform: `translateY(${v.start}px)`, gridTemplateColumns: grid }}
+                onMouseDown={(e) => onRowMouseDown(e, v.index)}
+                onDoubleClick={() => open(r)}
+                title={r.linkTarget ? `→ ${r.linkTarget}` : undefined}
+              >
+                {columns.map((c) => (
+                  <Cell key={c} col={c} entry={r} renaming={renaming === r.name} onRename={(n) => void doRename(r, n)} />
+                ))}
+              </div>
+            )
+          })}
+        </div>
+        {search && <div className="fp-search">Cerca: {search}</div>}
+      </div>
+
+      {(opError || (error && listing)) && (
+        <div className="fp-error" role="alert">
+          {opError ?? error}
+          <button className="icon" aria-label="Chiudi" onClick={() => setOpError(null)}>
+            ×
+          </button>
+        </div>
+      )}
+      <div className="fp-status">
+        {listing ? `${rows.filter((r) => r.name !== '..').length} elementi` : ''}
+        {selEntries.length > 0 && ` · ${selEntries.length} selezionati${selSize ? ` (${formatSize(selSize)})` : ''}`}
+        {!showHidden && listing && listing.entries.some((x) => x.hidden) && ' · nascosti esclusi'}
+      </div>
+
+      {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+      {dialog?.kind === 'delete' && (
+        <ConfirmDialog
+          danger
+          title="Elimina"
+          confirmLabel="Elimina"
+          message={
+            <>
+              <p>
+                Eliminare {dialog.entries.length === 1 ? <b>{dialog.entries[0].name}</b> : `${dialog.entries.length} elementi`}
+                {dialog.entries.some(isDirLike) ? ' con tutto il contenuto' : ''}?
+              </p>
+              <p>
+                <small>L'operazione non si può annullare.</small>
+              </p>
+            </>
+          }
+          onCancel={() => setDialog(null)}
+          onConfirm={() => {
+            const paths = dialog.entries.map((x) => x.path)
+            setDialog(null)
+            setSelected(new Set())
+            void run(() => window.workbench.invoke('fs:delete', fsRef, paths))
+          }}
+        />
+      )}
+      {dialog?.kind === 'mkdir' && (
+        <TextPromptDialog
+          title="Nuova cartella"
+          label="Nome"
+          initial="Nuova cartella"
+          validate={(v) => validName(sep, v) ?? (rows.some((r) => r.name === v.trim()) ? 'Esiste già un elemento con questo nome' : null)}
+          onCancel={() => setDialog(null)}
+          onSubmit={(name) => {
+            setDialog(null)
+            void run(() => window.workbench.invoke('fs:mkdir', fsRef, joinPath(sep, shownPath, name))).then((ok) => ok && setFocusName(name))
+          }}
+        />
+      )}
+      {dialog?.kind === 'props' && (
+        <PropertiesDialog
+          fsRef={fsRef}
+          entries={dialog.entries}
+          onClose={() => setDialog(null)}
+          onApply={(mode, recursive) => {
+            const paths = dialog.entries.map((x) => x.path)
+            setDialog(null)
+            void run(() => window.workbench.invoke('fs:chmod', fsRef, paths, mode, recursive))
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+function Cell({ col, entry, renaming, onRename }: { col: ColumnId; entry: FileEntry; renaming: boolean; onRename: (n: string) => void }): React.JSX.Element {
+  switch (col) {
+    case 'name':
+      return (
+        <span className="fp-name">
+          <FileIcon entry={entry} />
+          {renaming ? <RenameInput initial={entry.name} onDone={onRename} /> : <span className="fp-name-text">{entry.name}</span>}
+        </span>
+      )
+    case 'size':
+      return <span className="right dim">{isDirLike(entry) || entry.name === '..' ? '' : formatSize(entry.size)}</span>
+    case 'type':
+      return <span className="dim">{entry.name === '..' ? '' : typeLabel(entry)}</span>
+    case 'mtime':
+      return <span className="dim">{formatDate(entry.mtime)}</span>
+    case 'perms':
+      return <span className="dim mono">{permString(entry)}</span>
+    case 'owner':
+      return <span className="dim">{entry.owner ? `${entry.owner}:${entry.group}` : ''}</span>
+  }
+}
+
+function FileIcon({ entry }: { entry: FileEntry }): React.JSX.Element {
+  if (entry.name === '..') return <span className="ficon up">↰</span>
+  if (isDirLike(entry))
+    return (
+      <svg className="ficon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z" fill="#d9a441" />
+        {entry.type === 'link' && <path d="M10 15l4-4m0 0h-3m3 0v3" stroke="#1a1c1f" strokeWidth="2" fill="none" />}
+      </svg>
+    )
+  return (
+    <svg className="ficon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={entry.targetType === 'broken' ? '#e86b6b' : '#9aa0aa'} strokeWidth="2" aria-hidden="true">
+      <path d="M6 3h8l4 4v14H6z" />
+      <path d="M14 3v4h4" />
+    </svg>
+  )
+}
+
+function RenameInput({ initial, onDone }: { initial: string; onDone: (v: string) => void }): React.JSX.Element {
+  const ref = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const el = ref.current!
+    el.focus()
+    // select the name without the extension, like Explorer
+    const dot = initial.lastIndexOf('.')
+    el.setSelectionRange(0, dot > 0 ? dot : initial.length)
+  }, [initial])
+  return (
+    <input
+      ref={ref}
+      className="rename-input"
+      defaultValue={initial}
+      onMouseDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        if (e.key === 'Enter') onDone(e.currentTarget.value)
+        if (e.key === 'Escape') onDone(initial)
+      }}
+      onBlur={(e) => onDone(e.currentTarget.value)}
+    />
+  )
+}
+
+/** Editable path with folder autocompletion. */
+function PathInput({ fsRef, initial, onSubmit, onCancel }: { fsRef: FsRef; initial: string; onSubmit: (p: string) => void; onCancel: () => void }): React.JSX.Element {
+  const [value, setValue] = useState(initial)
+  const [options, setOptions] = useState<string[]>([])
+  const [hi, setHi] = useState(-1)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const ref = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    ref.current?.focus()
+    ref.current?.select()
+  }, [])
+
+  const update = (v: string): void => {
+    setValue(v)
+    setHi(-1)
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => {
+      void window.workbench.invoke('fs:complete', fsRef, v).then((o) => setOptions(o), () => setOptions([]))
+    }, 120)
+  }
+
+  return (
+    <div className="path-input-wrap">
+      <input
+        ref={ref}
+        className="path-input"
+        value={value}
+        spellCheck={false}
+        onChange={(e) => update(e.target.value)}
+        onBlur={() => setTimeout(onCancel, 150)}
+        onKeyDown={(e) => {
+          e.stopPropagation()
+          if (e.key === 'Escape') onCancel()
+          else if (e.key === 'Enter') onSubmit(hi >= 0 ? options[hi] : value)
+          else if (e.key === 'ArrowDown') {
+            e.preventDefault()
+            setHi((h) => Math.min(options.length - 1, h + 1))
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault()
+            setHi((h) => Math.max(-1, h - 1))
+          } else if (e.key === 'Tab' && options.length) {
+            e.preventDefault()
+            const sep = fsRef.kind === 'local' ? '\\' : '/'
+            update(options[Math.max(0, hi)] + sep)
+          }
+        }}
+      />
+      {options.length > 0 && (
+        <div className="path-options" role="listbox">
+          {options.map((o, i) => (
+            <button key={o} role="option" aria-selected={i === hi} className={i === hi ? 'hi' : ''} onMouseDown={(e) => e.preventDefault()} onClick={() => onSubmit(o)}>
+              {o}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

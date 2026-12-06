@@ -1,0 +1,230 @@
+import { useEffect, useRef, useState } from 'react'
+import type { DockSide, FsRef, SessionId, ViewMode } from '@shared/ipc'
+import { updateLayout, useSettings } from '../state/settings'
+import { ContextMenu, type MenuItem } from './ContextMenu'
+import { FilePanel } from './files/FilePanel'
+import { Splitter } from './Splitter'
+import { TerminalView } from './TerminalView'
+
+interface Props {
+  sessionId: SessionId
+  hostId: string
+  active: boolean
+  closed: boolean
+  viewMode: ViewMode
+}
+
+// Bash and zsh: report the current folder with OSC 7 at every prompt. Leading space keeps it out of history.
+const OSC7_HOOK =
+  ` __wb_osc7(){ printf '\\033]7;file://%s%s\\033\\\\' "$HOSTNAME" "$PWD"; };` +
+  ` PROMPT_COMMAND="__wb_osc7\${PROMPT_COMMAND:+;$PROMPT_COMMAND}";` +
+  ` [ -n "$ZSH_VERSION" ] && precmd_functions+=(__wb_osc7); __wb_osc7\r`
+
+const DOCK_LABELS: Record<DockSide, string> = { left: 'A sinistra', right: 'A destra', bottom: 'Sotto', hidden: 'Nascondi' }
+
+export function SessionView({ sessionId, hostId, active, closed, viewMode }: Props): React.JSX.Element {
+  const { layout } = useSettings()
+  const remote: FsRef = { kind: 'remote', sessionId }
+  const [cwd, setCwd] = useState<string | null>(null)
+  const [follow, setFollow] = useState(true)
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
+  const termAreaRef = useRef<HTMLDivElement>(null)
+  // Keep the file manager mounted once opened: switching views is instant and keeps its state.
+  const [filesOpened, setFilesOpened] = useState(false)
+  useEffect(() => {
+    if (viewMode === 'files') setFilesOpened(true)
+  }, [viewMode])
+
+  const dock = layout.sftpDock
+  const dockMenu = (e: React.MouseEvent): void => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const items: MenuItem[] = [
+      ...(['left', 'right', 'bottom', 'hidden'] as DockSide[]).map((d) => ({
+        label: `Pannello SFTP: ${DOCK_LABELS[d].toLowerCase()}`,
+        checked: dock === d,
+        onClick: () => updateLayout({ sftpDock: d })
+      })),
+      { separator: true },
+      { label: 'Segui la cartella del terminale', checked: follow, onClick: () => setFollow((f) => !f) },
+      {
+        label: 'Attiva aggancio cartella nel terminale (bash/zsh)',
+        onClick: () => window.workbench.send('term:write', sessionId, OSC7_HOOK)
+      }
+    ]
+    setMenu({ x: r.right - 280, y: r.bottom + 2, items })
+  }
+
+  const resizeDock = (pos: number): void => {
+    const box = termAreaRef.current?.getBoundingClientRect()
+    if (!box) return
+    const size =
+      dock === 'left' ? pos - box.left : dock === 'right' ? box.right - pos : box.bottom - pos
+    const max = (dock === 'bottom' ? box.height : box.width) - 200
+    updateLayout({ sftpSize: Math.round(Math.max(180, Math.min(max, size))) })
+  }
+
+  const sftpPanel =
+    dock === 'hidden' ? null : (
+      <div className={`dock dock-${dock}`} style={dock === 'bottom' ? { height: layout.sftpSize } : { width: layout.sftpSize }}>
+        <FilePanel
+          fsRef={remote}
+          title="SFTP"
+          initialPath=""
+          active={false}
+          onActivate={() => {}}
+          bookmarkScope={hostId}
+          compact={dock !== 'bottom'}
+          followPath={follow ? cwd : null}
+          headerExtra={
+            <>
+              <label className="toggle" title="Il pannello segue la cartella corrente del terminale (OSC 7)">
+                <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
+                <span className="toggle-track" />
+                Segui terminale
+              </label>
+              <button className="icon" aria-label="Opzioni pannello" title="Posizione e opzioni del pannello" onClick={dockMenu}>
+                ⋯
+              </button>
+            </>
+          }
+        />
+      </div>
+    )
+
+  const splitter = dock === 'hidden' ? null : <Splitter direction={dock === 'bottom' ? 'row' : 'col'} onDrag={resizeDock} />
+
+  return (
+    <div className="session-view">
+      <div ref={termAreaRef} className={`term-area dock-${dock}`} hidden={viewMode !== 'terminal'}>
+        {dock === 'left' && (
+          <>
+            {sftpPanel}
+            {splitter}
+          </>
+        )}
+        <div className="term-main">
+          <TerminalView sessionId={sessionId} active={active && viewMode === 'terminal'} closed={closed} onCwd={setCwd} />
+          {dock === 'hidden' && (
+            <button className="dock-reveal" onClick={() => updateLayout({ sftpDock: 'right' })} title="Mostra pannello SFTP">
+              SFTP ⟨
+            </button>
+          )}
+        </div>
+        {(dock === 'right' || dock === 'bottom') && (
+          <>
+            {splitter}
+            {sftpPanel}
+          </>
+        )}
+      </div>
+      {filesOpened ? (
+        <div className="files-area" hidden={viewMode !== 'files'}>
+          <FilesView sessionId={sessionId} hostId={hostId} active={active && viewMode === 'files'} />
+        </div>
+      ) : null}
+      {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+    </div>
+  )
+}
+
+function FilesView({ sessionId, hostId, active }: { sessionId: SessionId; hostId: string; active: boolean }): React.JSX.Element {
+  const { layout } = useSettings()
+  const [activePanel, setActivePanel] = useState<'local' | 'remote'>('remote')
+  const [localHome, setLocalHome] = useState<string | null>(null)
+  const areaRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    void window.workbench.invoke('fs:home', { kind: 'local' }).then(setLocalHome, () => setLocalHome(''))
+  }, [])
+
+  const commander = layout.filesLayout === 'commander'
+  const onKey = (e: React.KeyboardEvent): boolean => {
+    if (e.key === 'Tab' && commander && !e.ctrlKey) {
+      setActivePanel((p) => (p === 'local' ? 'remote' : 'local'))
+      return true
+    }
+    return false
+  }
+
+  const remotePanel = (
+    <FilePanel
+      fsRef={{ kind: 'remote', sessionId }}
+      title="Remoto"
+      subtitle={hostId}
+      initialPath=""
+      active={active && (!commander || activePanel === 'remote')}
+      onActivate={() => setActivePanel('remote')}
+      bookmarkScope={hostId}
+      onUnhandledKey={onKey}
+    />
+  )
+  const localPanel =
+    localHome === null ? (
+      <div className="file-panel" />
+    ) : (
+      <FilePanel
+        fsRef={{ kind: 'local' }}
+        title="Locale"
+        subtitle="Questo PC"
+        initialPath={localHome}
+        active={active && activePanel === 'local'}
+        onActivate={() => setActivePanel('local')}
+        bookmarkScope="local"
+        onUnhandledKey={onKey}
+      />
+    )
+
+  const leftIsLocal = layout.commanderLocalSide === 'left'
+  const split = layout.commanderSplit
+
+  return (
+    <div className="files-view">
+      <div className="files-toolbar">
+        <div className="segmented" role="group" aria-label="Disposizione">
+          <button className={!commander ? 'on' : ''} onClick={() => updateLayout({ filesLayout: 'explorer' })}>
+            Explorer
+          </button>
+          <button className={commander ? 'on' : ''} onClick={() => updateLayout({ filesLayout: 'commander' })}>
+            Commander
+          </button>
+        </div>
+        {commander && (
+          <button onClick={() => updateLayout({ commanderLocalSide: leftIsLocal ? 'right' : 'left' })} title="Scambia i pannelli">
+            ⇄ Scambia pannelli
+          </button>
+        )}
+        <span className="spacer" />
+        <label className="toggle">
+          <input type="checkbox" checked={layout.showHidden} onChange={(e) => updateLayout({ showHidden: e.target.checked })} />
+          <span className="toggle-track" />
+          File nascosti <small>Ctrl+Alt+H</small>
+        </label>
+        <span className="hint">F2 rinomina · F7 nuova cartella · F8 elimina · Alt+Invio proprietà · Tab cambia pannello</span>
+      </div>
+      <div ref={areaRef} className="files-panels">
+        {commander ? (
+          <>
+            <div style={{ flexBasis: `${split * 100}%` }} className="panel-slot">
+              {leftIsLocal ? localPanel : remotePanel}
+            </div>
+            <Splitter
+              direction="col"
+              onDrag={(x) => {
+                const r = areaRef.current!.getBoundingClientRect()
+                updateLayout({ commanderSplit: Math.max(0.2, Math.min(0.8, (x - r.left) / r.width)) })
+              }}
+              onDoubleClick={() => updateLayout({ commanderSplit: 0.5 })}
+            />
+            <div style={{ flexBasis: `${(1 - split) * 100}%` }} className="panel-slot">
+              {leftIsLocal ? remotePanel : localPanel}
+            </div>
+          </>
+        ) : (
+          <div className="panel-slot" style={{ flexBasis: '100%' }}>
+            {remotePanel}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

@@ -13,7 +13,7 @@ npm run build
 npm run dist        # .exe portable in release/
 ```
 
-Server SSH di prova per test manuali: `node scripts/test-sshd.mts 2222` (utente `tester`, password `secret`).
+Server SSH+SFTP di prova per test manuali: `node scripts/test-sshd.mts 2222` (utente `tester`, password `secret`; nella shell `cd <cartella>` aggiorna il pannello SFTP via OSC 7; `~/cinquantamila` contiene 50.000 file).
 
 ## Dati (portable)
 

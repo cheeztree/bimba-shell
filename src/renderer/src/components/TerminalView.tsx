@@ -8,15 +8,19 @@ interface Props {
   sessionId: SessionId
   active: boolean
   closed: boolean
+  /** Current folder reported by the shell via OSC 7. */
+  onCwd?: (path: string) => void
 }
 
-export function TerminalView({ sessionId, active, closed }: Props): React.JSX.Element {
+export function TerminalView({ sessionId, active, closed, onCwd }: Props): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
   const searchRef = useRef<SearchAddon | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const onCwdRef = useRef(onCwd)
+  onCwdRef.current = onCwd
 
   useEffect(() => {
     const term = new Terminal({
@@ -34,6 +38,21 @@ export function TerminalView({ sessionId, active, closed }: Props): React.JSX.El
     term.open(hostRef.current!)
     fit.fit()
     termRef.current = term
+
+    // OSC 7: "file://host/path" sent by the shell at each prompt.
+    const osc7 = term.parser.registerOscHandler(7, (data) => {
+      const m = /^file:\/\/[^/]*(\/.*)$/.exec(data)
+      if (m) {
+        let p = m[1]
+        try {
+          p = decodeURIComponent(p)
+        } catch {
+          /* raw path with a literal % */
+        }
+        onCwdRef.current?.(p)
+      }
+      return true
+    })
     fitRef.current = fit
     searchRef.current = search
 
@@ -96,6 +115,7 @@ export function TerminalView({ sessionId, active, closed }: Props): React.JSX.El
 
     return () => {
       ro.disconnect()
+      osc7.dispose()
       host.removeEventListener('contextmenu', onContext)
       offData()
       offExit()

@@ -53,6 +53,83 @@ export type PromptAnswer =
   | { kind: 'text'; value: string }
   | { kind: 'responses'; values: string[] }
 
+/** Which file system a path belongs to. */
+export type FsRef = { kind: 'local' } | { kind: 'remote'; sessionId: SessionId }
+
+export type FileType = 'file' | 'dir' | 'link' | 'other'
+
+export interface FileEntry {
+  name: string
+  /** Full path in the file system's own syntax (POSIX for remote, Windows for local). */
+  path: string
+  type: FileType
+  size: number
+  /** Modification time, ms since epoch. */
+  mtime: number
+  /** Permission bits (0o7777), if known. */
+  mode?: number
+  owner?: string
+  group?: string
+  /** For links: target path and what it points to. */
+  linkTarget?: string
+  targetType?: 'file' | 'dir' | 'broken'
+  hidden: boolean
+}
+
+export interface DirListing {
+  /** Canonical path of the folder. */
+  path: string
+  entries: FileEntry[]
+  fetchedAt: number
+}
+
+export type ViewMode = 'terminal' | 'files'
+export type FilesLayout = 'explorer' | 'commander'
+export type DockSide = 'left' | 'right' | 'bottom' | 'hidden'
+
+/** Layout is data, never hard-coded: every view can be moved, resized or hidden. */
+export interface LayoutSettings {
+  /** Where the SFTP panel sits next to the terminal. */
+  sftpDock: DockSide
+  /** Size of the SFTP panel (px, width or height depending on dock). */
+  sftpSize: number
+  filesLayout: FilesLayout
+  /** Commander: which side shows the local panel. */
+  commanderLocalSide: 'left' | 'right'
+  /** Commander: share of the left panel (0..1). */
+  commanderSplit: number
+  showHidden: boolean
+  /** Columns shown in file panels, in order. */
+  columns: ColumnId[]
+}
+
+export type ColumnId = 'name' | 'size' | 'type' | 'mtime' | 'perms' | 'owner'
+
+export interface Bookmark {
+  label: string
+  path: string
+  /** 'local' or a remote host id like "user@host:port". */
+  scope: string
+}
+
+export interface Settings {
+  layout: LayoutSettings
+  bookmarks: Bookmark[]
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  layout: {
+    sftpDock: 'right',
+    sftpSize: 400,
+    filesLayout: 'commander',
+    commanderLocalSide: 'left',
+    commanderSplit: 0.5,
+    showHidden: false,
+    columns: ['name', 'size', 'mtime', 'perms']
+  },
+  bookmarks: []
+}
+
 /** Request/response channels (ipcRenderer.invoke / ipcMain.handle). */
 export interface InvokeChannels {
   'ssh:connect': (opts: ConnectOptions) => { sessionId: SessionId }
@@ -61,6 +138,17 @@ export interface InvokeChannels {
   'prompt:respond': (id: string, answer: PromptAnswer) => void
   'app:info': () => { dataDir: string; portable: boolean; version: string }
   'dialog:openFile': (title: string) => string | null
+  'fs:list': (ref: FsRef, path: string) => DirListing
+  'fs:home': (ref: FsRef) => string
+  'fs:stat': (ref: FsRef, path: string) => FileEntry
+  'fs:mkdir': (ref: FsRef, path: string) => void
+  'fs:rename': (ref: FsRef, from: string, to: string) => void
+  'fs:delete': (ref: FsRef, paths: string[]) => void
+  'fs:chmod': (ref: FsRef, paths: string[], mode: number, recursive: boolean) => void
+  'fs:complete': (ref: FsRef, partial: string) => string[]
+  'settings:get': () => Settings
+  'settings:set': (settings: Settings) => void
+  'ssh:hostId': (sessionId: SessionId) => string
 }
 
 /** Fire-and-forget channels renderer -> main (ipcRenderer.send). */
@@ -77,7 +165,11 @@ export interface EventChannels {
   'prompt:request': PromptRequest
 }
 
-export const INVOKE_CHANNELS = ['ssh:connect', 'ssh:disconnect', 'term:open', 'prompt:respond', 'app:info', 'dialog:openFile'] as const satisfies readonly (keyof InvokeChannels)[]
+export const INVOKE_CHANNELS = [
+  'ssh:connect', 'ssh:disconnect', 'term:open', 'prompt:respond', 'app:info', 'dialog:openFile',
+  'fs:list', 'fs:home', 'fs:stat', 'fs:mkdir', 'fs:rename', 'fs:delete', 'fs:chmod', 'fs:complete',
+  'settings:get', 'settings:set', 'ssh:hostId'
+] as const satisfies readonly (keyof InvokeChannels)[]
 export const SEND_CHANNELS = ['term:write', 'term:resize'] as const satisfies readonly (keyof SendChannels)[]
 export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request'] as const satisfies readonly (keyof EventChannels)[]
 

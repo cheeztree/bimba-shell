@@ -1,10 +1,13 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
-import type { EventChannels, InvokeChannels, SendChannels } from '@shared/ipc'
+import type { EventChannels, FsRef, InvokeChannels, SendChannels } from '@shared/ipc'
 import { redirectElectronPaths, resolveDataPaths } from './paths'
 import { PromptBroker } from './PromptBroker'
 import { SessionManager } from './SessionManager'
 import { KnownHostsStore } from './ssh/hostKeys'
+import { LocalFs } from './fs/LocalFs'
+import type { FileSystem } from './fs/FileSystem'
+import { SettingsStore } from './SettingsStore'
 
 // Portable: everything (including Chromium's profile) lives in the data folder.
 const paths = resolveDataPaths()
@@ -20,6 +23,9 @@ function emit<K extends keyof EventChannels>(channel: K, payload: EventChannels[
 
 const prompts = new PromptBroker((req) => emit('prompt:request', req))
 const sessions = new SessionManager(emit, new KnownHostsStore(paths.knownHosts), prompts.ask)
+const settings = new SettingsStore(paths.settings)
+const localFs = new LocalFs()
+const fsFor = (ref: FsRef): FileSystem => (ref.kind === 'local' ? localFs : sessions.remoteFs(ref.sessionId))
 
 function handle<K extends keyof InvokeChannels>(
   channel: K,
@@ -54,6 +60,17 @@ handle('dialog:openFile', async (title) => {
   const res = mainWindow ? await dialog.showOpenDialog(mainWindow, opts) : await dialog.showOpenDialog(opts)
   return res.canceled ? null : (res.filePaths[0] ?? null)
 })
+handle('fs:list', (ref, path) => fsFor(ref).list(path))
+handle('fs:home', (ref) => fsFor(ref).home())
+handle('fs:stat', (ref, path) => fsFor(ref).stat(path))
+handle('fs:mkdir', (ref, path) => fsFor(ref).mkdir(path))
+handle('fs:rename', (ref, from, to) => fsFor(ref).rename(from, to))
+handle('fs:delete', (ref, paths) => fsFor(ref).delete(paths))
+handle('fs:chmod', (ref, paths, mode, recursive) => fsFor(ref).chmod(paths, mode, recursive))
+handle('fs:complete', (ref, partial) => fsFor(ref).complete(partial))
+handle('settings:get', () => settings.get())
+handle('settings:set', (s) => settings.set(s))
+handle('ssh:hostId', (id) => sessions.hostId(id))
 listen('term:write', (id, data) => sessions.write(id, data))
 listen('term:resize', (id, cols, rows) => sessions.resize(id, cols, rows))
 

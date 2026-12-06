@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { ConnectOptions, SessionId, SessionStatus } from '@shared/ipc'
+import type { ConnectOptions, SessionId, SessionStatus, ViewMode } from '@shared/ipc'
 import { ConnectDialog } from './components/ConnectDialog'
 import { PromptHost } from './components/PromptHost'
-import { TerminalView } from './components/TerminalView'
+import { SessionView } from './components/SessionView'
+import { loadSettings } from './state/settings'
 
 interface Tab {
   key: string
   title: string
   sessionId: SessionId
+  hostId: string
   status: SessionStatus
+  viewMode: ViewMode
 }
 
 export function App(): React.JSX.Element {
@@ -20,6 +23,7 @@ export function App(): React.JSX.Element {
   const [info, setInfo] = useState<{ dataDir: string; portable: boolean } | null>(null)
 
   useEffect(() => {
+    void loadSettings()
     void window.workbench.invoke('app:info').then(setInfo)
     return window.workbench.on('ssh:status', ({ sessionId, status }) =>
       setTabs((ts) => ts.map((t) => (t.sessionId === sessionId ? { ...t, status } : t)))
@@ -31,8 +35,12 @@ export function App(): React.JSX.Element {
     setError(null)
     try {
       const { sessionId } = await window.workbench.invoke('ssh:connect', opts)
+      const hostId = await window.workbench.invoke('ssh:hostId', sessionId)
       const key = crypto.randomUUID()
-      setTabs((ts) => [...ts, { key, sessionId, title: `${opts.username}@${opts.host}`, status: { state: 'ready' } }])
+      setTabs((ts) => [
+        ...ts,
+        { key, sessionId, hostId, title: `${opts.username}@${opts.host}`, status: { state: 'ready' }, viewMode: 'terminal' }
+      ])
       setActive(key)
       setShowConnect(false)
     } catch (e) {
@@ -51,6 +59,9 @@ export function App(): React.JSX.Element {
       return rest
     })
   }, [])
+
+  const setViewMode = (key: string, viewMode: ViewMode): void =>
+    setTabs((ts) => ts.map((t) => (t.key === key ? { ...t, viewMode } : t)))
 
   // Global shortcuts. Inside the terminal, plain Ctrl+T / Ctrl+W belong to the shell,
   // so the terminal only lets Ctrl+Shift+T / Ctrl+Shift+W through (see TerminalView).
@@ -71,11 +82,18 @@ export function App(): React.JSX.Element {
         const i = tabs.findIndex((t) => t.key === active)
         const next = (i + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length
         setActive(tabs[next].key)
+      } else if (e.shiftKey && k === 'e' && active) {
+        // Ctrl+Shift+E: toggle terminal / file manager
+        e.preventDefault()
+        const t = tabs.find((x) => x.key === active)
+        if (t) setViewMode(t.key, t.viewMode === 'terminal' ? 'files' : 'terminal')
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [active, tabs, closeTab])
+
+  const activeTab = tabs.find((t) => t.key === active)
 
   return (
     <div className="app">
@@ -106,6 +124,16 @@ export function App(): React.JSX.Element {
           +
         </button>
         <div className="spacer" />
+        {activeTab && (
+          <div className="segmented tabbar-seg" role="group" aria-label="Vista (Ctrl+Shift+E)">
+            <button className={activeTab.viewMode === 'terminal' ? 'on' : ''} onClick={() => setViewMode(activeTab.key, 'terminal')}>
+              Terminale
+            </button>
+            <button className={activeTab.viewMode === 'files' ? 'on' : ''} onClick={() => setViewMode(activeTab.key, 'files')}>
+              File manager
+            </button>
+          </div>
+        )}
         {info && (
           <span className="data-dir" title={info.dataDir}>
             {info.portable ? 'portable' : 'dati in %APPDATA%'}
@@ -116,7 +144,13 @@ export function App(): React.JSX.Element {
       <div className="workspace">
         {tabs.map((t) => (
           <div key={t.key} className="tab-pane" hidden={t.key !== active}>
-            <TerminalView sessionId={t.sessionId} active={t.key === active} closed={t.status.state === 'closed'} />
+            <SessionView
+              sessionId={t.sessionId}
+              hostId={t.hostId}
+              active={t.key === active}
+              closed={t.status.state === 'closed'}
+              viewMode={t.viewMode}
+            />
           </div>
         ))}
         {tabs.length === 0 && !showConnect && (

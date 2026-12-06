@@ -2,11 +2,15 @@ import { randomUUID } from 'node:crypto'
 import type { ConnectOptions, EventChannels, SessionId } from '@shared/ipc'
 import type { KnownHostsStore } from './ssh/hostKeys'
 import { SshConnection, type Prompter, type ShellHandle } from './ssh/SshConnection'
+import { RemoteFs } from './fs/RemoteFs'
+import { hostId } from './ssh/hostKeys'
 
 type Emit = <K extends keyof EventChannels>(channel: K, payload: EventChannels[K]) => void
 
 interface Session {
   conn: SshConnection
+  fs: RemoteFs
+  hostId: string
   shell?: ShellHandle
   /** Terminal output is coalesced per tick to keep IPC traffic low under heavy output. */
   pending: string
@@ -25,7 +29,13 @@ export class SessionManager {
   async connect(opts: ConnectOptions): Promise<SessionId> {
     const sessionId = randomUUID()
     const conn = await SshConnection.connect(opts, { knownHosts: this.knownHosts, prompt: this.prompt })
-    this.sessions.set(sessionId, { conn, pending: '', flushScheduled: false })
+    this.sessions.set(sessionId, {
+      conn,
+      fs: new RemoteFs(() => conn.sftp()),
+      hostId: `${opts.username}@${hostId(opts.host, opts.port)}`,
+      pending: '',
+      flushScheduled: false
+    })
     conn.on('close', (reason) => {
       this.sessions.delete(sessionId)
       this.emit('ssh:status', { sessionId, status: { state: 'closed', reason } })
@@ -66,6 +76,14 @@ export class SessionManager {
 
   get(sessionId: SessionId): SshConnection | undefined {
     return this.sessions.get(sessionId)?.conn
+  }
+
+  remoteFs(sessionId: SessionId): RemoteFs {
+    return this.require(sessionId).fs
+  }
+
+  hostId(sessionId: SessionId): string {
+    return this.require(sessionId).hostId
   }
 
   private require(sessionId: SessionId): Session {

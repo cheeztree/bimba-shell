@@ -4,6 +4,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import ssh2, { type Connection, type ParsedKey } from 'ssh2'
+import { attachSftp, type SftpBackendOptions } from './sftpServer.ts'
 
 const { Server, utils } = ssh2
 
@@ -17,6 +18,8 @@ export interface TestServerOptions {
   /** If true, only keyboard-interactive is accepted (2FA server). */
   kbdOnly?: boolean
   hostKey?: string
+  /** Enables the SFTP subsystem backed by a local folder. */
+  sftp?: SftpBackendOptions
   /** Fixed port (default: random free port). */
   port?: number
 }
@@ -88,7 +91,10 @@ export async function startTestServer(opts: TestServerOptions = {}): Promise<Tes
         session.on('shell', (acceptShell) => {
           const stream = acceptShell()
           let line = ''
-          stream.write('welcome àèìòù ✓\r\n$ ')
+          let cwd = '/home/tester'
+          // OSC 7 like a configured bash prompt, so "follow terminal" can be tested
+          const prompt = (): string => `\x1b]7;file://testhost${encodeURI(cwd)}\x07$ `
+          stream.write('welcome àèìòù ✓\r\n' + prompt())
           stream.on('data', (d: Buffer) => {
             for (const ch of d.toString('utf8')) {
               if (ch === '\r') {
@@ -100,14 +106,23 @@ export async function startTestServer(opts: TestServerOptions = {}): Promise<Tes
                   stream.end()
                   return
                 }
-                const out = cmd === 'size' ? `${cols}x${rows}` : `you said: ${cmd}`
-                stream.write(`\r\n${out}\r\n$ `)
+                let out = cmd === 'size' ? `${cols}x${rows}` : `you said: ${cmd}`
+                const cd = /^cd\s+(.+)$/.exec(cmd)
+                if (cd) {
+                  cwd = cd[1].startsWith('/') ? cd[1] : `${cwd.replace(/\/$/, '')}/${cd[1]}`
+                  out = ''
+                }
+                stream.write(`\r\n${out ? out + '\r\n' : ''}${prompt()}`)
               } else {
                 line += ch
                 stream.write(ch)
               }
             }
           })
+        })
+        session.on('sftp', (acceptSftp, rejectSftp) => {
+          if (!opts.sftp) return rejectSftp()
+          attachSftp(acceptSftp(), opts.sftp)
         })
         session.on('exec', (acceptExec, _reject, info) => {
           const stream = acceptExec()
