@@ -5,6 +5,7 @@ import { ContextMenu, type MenuItem } from './ContextMenu'
 import { FilePanel } from './files/FilePanel'
 import { Splitter } from './Splitter'
 import { TerminalView } from './TerminalView'
+import { MonitorBar } from './MonitorBar'
 import { SyncDialog } from './files/SyncDialog'
 import { dismissWatch, useSyncWatches } from '../state/sync'
 import type { Places } from '@shared/restore'
@@ -68,6 +69,7 @@ export function SessionView({ sessionId, hostId, active, closed, viewMode, resum
       })),
       { separator: true },
       { label: 'Segui la cartella del terminale', checked: follow, onClick: () => setFollow((f) => !f) },
+      { label: 'Barra di monitoraggio del server', checked: layout.monitorBar, onClick: () => updateLayout({ monitorBar: !layout.monitorBar }) },
       {
         label: 'Attiva aggancio cartella nel terminale (bash/zsh)',
         onClick: () => {
@@ -77,6 +79,47 @@ export function SessionView({ sessionId, hostId, active, closed, viewMode, resum
       }
     ]
     setMenu({ x: r.right - 280, y: r.bottom + 2, items })
+  }
+
+  // Drag the SFTP panel by its title bar and drop it on the left, right or bottom edge.
+  const [dockDrag, setDockDrag] = useState<{ over: DockSide | null } | null>(null)
+  const zoneAt = (x: number, y: number): DockSide | null => {
+    const r = termAreaRef.current?.getBoundingClientRect()
+    if (!r || x < r.left || x > r.right || y < r.top || y > r.bottom) return null
+    if (y > r.bottom - r.height * 0.3 && x > r.left + r.width * 0.25 && x < r.right - r.width * 0.25) return 'bottom'
+    if (x < r.left + r.width * 0.25) return 'left'
+    if (x > r.right - r.width * 0.25) return 'right'
+    return y > r.top + r.height / 2 ? 'bottom' : null
+  }
+  const startDockDrag = (e: React.PointerEvent): void => {
+    const t = e.target as HTMLElement
+    if (e.button !== 0 || !t.closest('.fp-head') || t.closest('button, input, label, a')) return
+    e.preventDefault() // no text selection while dragging
+    window.getSelection()?.removeAllRanges()
+    const x0 = e.clientX
+    const y0 = e.clientY
+    let dragging = false
+    let over: DockSide | null = null
+    const move = (ev: PointerEvent): void => {
+      if (!dragging && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return
+      dragging = true
+      over = zoneAt(ev.clientX, ev.clientY)
+      setDockDrag({ over })
+    }
+    const end = (drop: boolean): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('keydown', key, true)
+      setDockDrag(null)
+      if (drop && dragging && over && over !== dock) updateLayout({ sftpDock: over })
+    }
+    const up = (): void => end(true)
+    const key = (ev: KeyboardEvent): void => {
+      if (ev.key === 'Escape') end(false)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('keydown', key, true)
   }
 
   const resizeDock = (pos: number): void => {
@@ -90,7 +133,7 @@ export function SessionView({ sessionId, hostId, active, closed, viewMode, resum
 
   const sftpPanel =
     dock === 'hidden' ? null : (
-      <div className={`dock dock-${dock}`} style={dock === 'bottom' ? { height: layout.sftpSize } : { width: layout.sftpSize }}>
+      <div className={`dock dock-${dock}`} onPointerDown={startDockDrag} style={dock === 'bottom' ? { height: layout.sftpSize } : { width: layout.sftpSize }}>
         <FilePanel
           fsRef={remote}
           title="SFTP"
@@ -149,12 +192,22 @@ export function SessionView({ sessionId, hostId, active, closed, viewMode, resum
             {sftpPanel}
           </>
         )}
+        {dockDrag && (
+          <div className="dock-drop" aria-hidden>
+            {(['left', 'right', 'bottom'] as const).map((z) => (
+              <div key={z} className={`dock-zone zone-${z} ${dockDrag.over === z ? 'over' : ''}`}>
+                {DOCK_LABELS[z]}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
       {filesOpened ? (
         <div className="files-area" hidden={viewMode !== 'files'}>
           <FilesView sessionId={sessionId} hostId={hostId} active={active && viewMode === 'files'} resume={resume} report={report} />
         </div>
       ) : null}
+      {layout.monitorBar && !closed && <MonitorBar sessionId={sessionId} active={active} />}
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
     </div>
   )

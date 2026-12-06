@@ -352,8 +352,44 @@ export function shellWords(cmd: string): string[] {
   return out
 }
 
+let monitorCalls = 0
+/** What MONITOR_COMMAND prints on a small Linux box; counters grow at each call (CPU ~25%, ~1 Mb/s down). */
+function fakeMonitorOutput(): string {
+  const n = ++monitorCalls
+  const busy = 1000 + n * 50
+  const idle = 9000 + n * 150
+  return [
+    '@@stat',
+    `cpu  ${busy} 0 0 ${idle} 0 0 0 0 0 0`,
+    '@@mem',
+    'MemTotal:        8131552 kB',
+    'MemFree:          912340 kB',
+    'MemAvailable:    3589120 kB',
+    '@@net',
+    'Inter-|   Receive                                                |  Transmit',
+    ' face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed',
+    `    lo: ${n * 999999} 10 0 0 0 0 0 0 ${n * 999999} 10 0 0 0 0 0 0`,
+    `  eth0: ${100000 + n * 375000} 100 0 0 0 0 0 0 ${50000 + n * 37500} 80 0 0 0 0 0 0`,
+    '@@up',
+    '3542400.12 7000000.00',
+    '@@host',
+    'vmi-test',
+    '@@who',
+    'root     pts/0        2026-12-06 10:00 (10.0.0.1)',
+    'root     pts/1        2026-12-06 10:05 (10.0.0.1)',
+    'tester   pts/2        2026-12-06 10:06 (10.0.0.2)',
+    '@@df',
+    'Filesystem     1024-blocks     Used Available Capacity Mounted on',
+    '/dev/sda1         41152736 10288184  28747000      26% /',
+    '/dev/sda2           999320   149898    780610      15% /boot',
+    '/dev/sdb1        103081248 61848748  36000000      63% /var/lib/data',
+    ''
+  ].join('\n')
+}
+
 /** Toy exec: echo, plus cp -a / mv [-f] / rm -rf on the SFTP root (for same-server copy tests). */
 async function runExec(command: string, root: string | undefined): Promise<{ out: string; err: string; code: number }> {
+  if (command.includes('echo @@stat')) return { out: fakeMonitorOutput(), err: '', code: 0 }
   const echo = /^echo (.*)$/.exec(command)
   if (echo) return { out: echo[1] + NL, err: '', code: 0 }
   if (!root) return { out: '', err: `unknown command: ${command}${NL}`, code: 127 }

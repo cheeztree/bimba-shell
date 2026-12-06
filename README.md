@@ -62,6 +62,12 @@ Il pulsante ☀ / ☾ in alto a destra, nella barra delle schede, passa dal tema
 
 Come in MobaXterm/PuTTY: selezionare del testo lo copia negli appunti. Il tasto destro (o il clic centrale) incolla: se c'è una selezione, incolla quella al prompt, quindi basta selezionare un comando e premere il tasto destro per riscriverlo. Ctrl+Shift+C / Ctrl+Shift+V copiano e incollano da tastiera, Ctrl+Shift+F cerca.
 
+## Pannello SFTP e barra di monitoraggio
+
+Il pannello SFTP accanto al terminale si sposta trascinandolo per la barra del titolo: compaiono le zone **A sinistra**, **A destra** e **Sotto**, si rilascia su quella voluta (Esc annulla). La posizione resta salvata; dal menu **⋯** del pannello si può anche nasconderlo.
+
+Sotto ogni sessione, come in MobaXterm, la **barra di monitoraggio** mostra il nome del server, l'uso della CPU con un piccolo grafico, la memoria usata / totale, la rete in uscita e in entrata (Mb/s), da quanto è acceso, gli utenti collegati e l'occupazione dei dischi (arancione oltre il 50%, rosso oltre il 90%). I dati si leggono ogni 3 secondi con un comando sulla stessa connessione (`/proc`, `who`, `df`), solo per la scheda in primo piano. Funziona sui server Linux; altrimenti la barra dice che non è disponibile. La **×** la nasconde; si riattiva dal menu **⋯** del pannello SFTP.
+
 ## MultiExec
 
 Il pulsante **MultiExec** nella barra delle tab (o Ctrl+Shift+M, anche dal terminale) affianca in una griglia tutti i terminali aperti: quello che scrivi in uno va a tutti, compresi incolla e macro. Ogni terminale ha l'interruttore **Riceve** per escluderlo: un terminale escluso riceve solo quello che scrivi al suo interno. Il pulsante, rosso mentre MultiExec è attivo, indica quanti terminali ricevono; cliccalo (o Ctrl+Shift+M) per tornare alle tab. Le frecce vengono inviate a ciascun terminale nella modalità che si aspetta, anche se in uno c'è vim e negli altri la shell.

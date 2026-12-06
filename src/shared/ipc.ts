@@ -1,4 +1,5 @@
 import type { RestoreState } from './restore'
+import type { MonitorStats } from './monitor'
 import type { Macro, MacroInput } from './macros'
 import type { Tunnel, TunnelInput, TunnelState } from './tunnels'
 import type { SearchQuery, SearchUpdate } from './search'
@@ -149,6 +150,8 @@ export interface LayoutSettings {
   sidebarTab: 'sessions' | 'macros' | 'tunnels'
   /** Color theme: dark or light (nothing else). */
   theme: 'dark' | 'light'
+  /** Server monitoring bar under each session (CPU, RAM, network, disks). */
+  monitorBar: boolean
   /** Transfer queue panel at the bottom of the window: expanded or just the summary bar. */
   queueOpen: boolean
   queueHeight: number
@@ -198,6 +201,7 @@ export const DEFAULT_SETTINGS: Settings = {
     collapsedFolders: [],
     sidebarTab: 'sessions',
     theme: 'dark',
+    monitorBar: true,
     queueOpen: false,
     queueHeight: 220
   },
@@ -441,6 +445,9 @@ export interface InvokeChannels {
   'sync:watchStart': (sessionId: SessionId, opts: SyncOptions) => SyncWatch
   'sync:watchStop': (id: string) => void
   'sync:watchList': () => SyncWatch[]
+  /** Server monitoring bar: poll this session while it is shown. */
+  'monitor:start': (sessionId: SessionId) => void
+  'monitor:stop': (sessionId: SessionId) => void
 }
 
 /** Fire-and-forget channels renderer -> main (ipcRenderer.send). */
@@ -464,6 +471,7 @@ export interface EventChannels {
   'tunnel:update': TunnelState
   'search:update': SearchUpdate
   'sync:watch': SyncWatch
+  'monitor:update': { sessionId: SessionId; stats: MonitorStats } | { sessionId: SessionId; error: string }
 }
 
 export const INVOKE_CHANNELS = [
@@ -480,10 +488,10 @@ export const INVOKE_CHANNELS = [
   'tunnel:list', 'tunnel:save', 'tunnel:delete', 'tunnel:start', 'tunnel:stop', 'tunnel:autostart',
   'search:start', 'search:cancel',
   'sync:compare', 'sync:execute', 'sync:watchStart', 'sync:watchStop', 'sync:watchList',
-  'restore:get', 'restore:set'
+  'restore:get', 'restore:set', 'monitor:start', 'monitor:stop'
 ] as const satisfies readonly (keyof InvokeChannels)[]
 export const SEND_CHANNELS = ['term:write', 'term:resize', 'drag:start'] as const satisfies readonly (keyof SendChannels)[]
-export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'queue:update', 'queue:removed', 'edit:update', 'edit:removed', 'tunnel:update', 'search:update', 'sync:watch'] as const satisfies readonly (keyof EventChannels)[]
+export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'queue:update', 'queue:removed', 'edit:update', 'edit:removed', 'tunnel:update', 'search:update', 'sync:watch', 'monitor:update'] as const satisfies readonly (keyof EventChannels)[]
 
 export interface WorkbenchApi {
   invoke<K extends keyof InvokeChannels>(

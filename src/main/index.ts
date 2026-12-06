@@ -6,6 +6,7 @@ import type { EventChannels, FsRef, InvokeChannels, SendChannels } from '@shared
 import { normalizeTheme, WINDOW_BACKGROUND } from '@shared/theme'
 import { sanitizeRestore, type RestoreState } from '@shared/restore'
 import { readJson, writeJsonAtomic } from './storage/jsonFile'
+import { MonitorService } from './monitor/MonitorService'
 import { redirectElectronPaths, resolveDataPaths } from './paths'
 import { PromptBroker } from './PromptBroker'
 import { SessionManager } from './SessionManager'
@@ -44,6 +45,7 @@ function emit<K extends keyof EventChannels>(channel: K, payload: EventChannels[
     if (status.state === 'closed' || status.state === 'error') {
       editor.sessionClosed(sessionId)
       sync.sessionClosed(sessionId)
+      monitor.sessionClosed(sessionId)
     }
   }
 }
@@ -237,6 +239,16 @@ handle('ssh:disconnect', (id) => sessions.disconnect(id))
 handle('term:open', (id, cols, rows) => sessions.openTerminal(id, cols, rows))
 handle('prompt:respond', (id, answer) => prompts.respond(id, answer))
 let restoreWriting: Promise<void> = Promise.resolve()
+const monitor = new MonitorService({
+  exec: (id, command) => {
+    const conn = sessions.get(id)
+    if (!conn) return Promise.reject(new Error('sessione chiusa'))
+    return conn.exec(command)
+  },
+  emit: (u) => emit('monitor:update', u)
+})
+handle('monitor:start', (id) => monitor.start(id))
+handle('monitor:stop', (id) => monitor.stop(id))
 handle('restore:get', async () => sanitizeRestore(await readJson<unknown>(paths.lastSession, null)))
 handle('restore:set', (state: RestoreState) => {
   const clean = sanitizeRestore(state)
