@@ -20,6 +20,8 @@ export interface ConnectOptions {
   auth: AuthConfig
   /** Seconds between keepalive packets; 0 disables. */
   keepaliveInterval?: number
+  /** X11 forwarding to this X display on the PC (e.g. "localhost:0"); missing = off. */
+  x11?: string
 }
 
 export type SessionStatus =
@@ -290,6 +292,8 @@ export interface SavedSession {
   username: string
   auth: SavedAuth
   keepaliveInterval?: number
+  /** X11 forwarding to this X display on the PC (e.g. "localhost:0"); missing = off. */
+  x11?: string
   /** A password / passphrase for this session is stored in the vault. */
   hasSecret: boolean
   lastUsed?: number

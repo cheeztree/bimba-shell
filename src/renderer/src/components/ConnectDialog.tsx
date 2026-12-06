@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { validX11Display, X11Field } from './sessions/X11Field'
 import type { AuthConfig, ConnectOptions } from '@shared/ipc'
 
 interface Props {
@@ -18,6 +19,7 @@ export function ConnectDialog({ busy, error, onConnect, onCancel }: Props): Reac
   const [password, setPassword] = useState('')
   const [keyPath, setKeyPath] = useState('')
   const [agent, setAgent] = useState<'auto' | 'openssh' | 'pageant'>('auto')
+  const [x11, setX11] = useState<string | null>(null)
 
   const submit = (e: React.FormEvent): void => {
     e.preventDefault()
@@ -45,7 +47,8 @@ export function ConnectDialog({ busy, error, onConnect, onCancel }: Props): Reac
       default:
         auth = { type: 'keyboard-interactive' }
     }
-    onConnect({ host: h, port: p, username: u, auth })
+    if (x11 !== null && !validX11Display(x11)) return
+    onConnect({ host: h, port: p, username: u, auth, ...(x11 !== null ? { x11: x11.trim() } : {}) })
   }
 
   return (
@@ -108,6 +111,7 @@ export function ConnectDialog({ busy, error, onConnect, onCancel }: Props): Reac
             </select>
           </label>
         )}
+        <X11Field display={x11} onChange={setX11} />
         {error && <div className="error">{error}</div>}
         <div className="actions">
           {onCancel && (

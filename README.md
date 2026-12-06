@@ -58,6 +58,10 @@ Una macro è testo modificabile: ogni a capo è Invio, i tasti speciali si scriv
 
 Le macro stanno in `data/macros.json`, **in chiaro** (come in MobaXterm): non registrare password.
 
+## X11 (programmi grafici)
+
+Nella sessione salvata o nella connessione rapida, **Inoltro X11** fa comparire su questo PC le finestre dei programmi grafici avviati sul server (`xclock`, `gedit`, `virt-manager`…). Serve un server X già avviato su Windows, per esempio VcXsrv con «Disable access control», Xming o X410; il display predefinito è `localhost:0`. Come PuTTY, al server viene dato un cookie casuale: ogni finestra che torna indietro deve presentarlo, altrimenti la connessione viene rifiutata; poi passa al server X locale senza autorizzazione. Se nessun server X è in ascolto, il terminale lo dice una volta. Se il server non permette X11 (`X11Forwarding no` in sshd_config, oppure manca `xauth`), la shell si apre comunque con un avviso.
+
 ## Tunnel SSH
 
 Scheda **Tunnel** nella barra laterale (come MobaSSHTunnel). Ogni tunnel usa una **sessione salvata** come server (host, utente e password del vault) e ha una sua connessione SSH, indipendente dalle tab: si avvia e si ferma con ▶/■, doppio clic o Invio. Tre tipi:

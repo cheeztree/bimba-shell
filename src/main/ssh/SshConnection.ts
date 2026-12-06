@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { promises as fs } from 'node:fs'
 import net from 'node:net'
@@ -5,6 +6,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { Client, utils, type AuthenticationType, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2'
 import type { ConnectOptions, PromptAnswer, PromptRequest } from '@shared/ipc'
 import { hostKeyFingerprint, hostKeyType, type KnownHostsStore } from './hostKeys'
+import { parseDisplay, rewriteX11Setup } from './x11'
 
 /** Ask the user something (UI is decided by the caller). */
 export type Prompter = (req: DistributiveOmit<PromptRequest, 'id'>) => Promise<PromptAnswer>
@@ -79,6 +81,8 @@ export interface ExecResult {
 export class SshConnection extends EventEmitter<{ close: [reason?: string] }> {
   private sftpChannel: Promise<SFTPWrapper> | null = null
   private closed = false
+  /** X11 forwarding: fake cookie given to the server, local X display, where to report problems. */
+  private x11: { cookie: string; display: string; notice: (msg: string) => void; warned: boolean } | null = null
 
   private constructor(
     readonly client: Client,
@@ -119,14 +123,88 @@ export class SshConnection extends EventEmitter<{ close: [reason?: string] }> {
     return new SshConnection(client, options)
   }
 
-  openShell(
+  /**
+   * Interactive shell. With `x11` (an X display on this PC, e.g. "localhost:0") graphical programs started
+   * on the server show up on the local X server; if the server refuses X11, the shell opens anyway.
+   */
+  async openShell(
     cols: number,
     rows: number,
     onData: (data: string) => void,
-    onExit: (code: number | null) => void
+    onExit: (code: number | null) => void,
+    x11?: string
+  ): Promise<ShellHandle> {
+    const notice = (msg: string): void => onData(`\r\n\x1b[33m[X11] ${msg}\x1b[0m\r\n`)
+    if (x11) {
+      const { screen } = parseDisplay(x11)
+      const cookie = randomBytes(16).toString('hex')
+      this.enableX11(cookie, x11, notice)
+      try {
+        return await this.shellChannel(cols, rows, onData, onExit, { single: false, screen, protocol: 'MIT-MAGIC-COOKIE-1', cookie })
+      } catch (e) {
+        if (!/x11/i.test((e as Error).message)) throw e
+        this.x11 = null
+        notice('Il server non permette l\'inoltro X11 (in sshd_config serve "X11Forwarding yes" e sul server il programma xauth).')
+      }
+    }
+    return this.shellChannel(cols, rows, onData, onExit)
+  }
+
+  /** Accepts the X connections the server opens back, checks the cookie and joins them to the local X server. */
+  private enableX11(cookie: string, display: string, notice: (msg: string) => void): void {
+    const first = !this.x11
+    this.x11 = { cookie, display, notice, warned: false }
+    if (!first) return
+    this.client.on('x11', (_info, accept) => {
+      const cfg = this.x11
+      const ch = accept()
+      if (!cfg) return void ch.close()
+      let buf = Buffer.alloc(0)
+      const onSetup = (chunk: Buffer): void => {
+        buf = Buffer.concat([buf, chunk])
+        const r = rewriteX11Setup(buf, cfg.cookie)
+        if ('need' in r) {
+          if (buf.length > 65536) ch.close()
+          return
+        }
+        ch.off('data', onSetup)
+        if ('error' in r) return void ch.close()
+        ch.pause()
+        const { host, port } = parseDisplay(cfg.display)
+        const sock = net.connect(port, host)
+        sock.once('connect', () => {
+          sock.write(r.out)
+          sock.pipe(ch).pipe(sock)
+          ch.resume()
+        })
+        sock.once('error', (e: NodeJS.ErrnoException) => {
+          if (!cfg.warned) {
+            cfg.warned = true
+            cfg.notice(
+              e.code === 'ECONNREFUSED'
+                ? `Nessun server X in ascolto su ${cfg.display}: avvia VcXsrv, Xming o X410 e riapri il programma.`
+                : `Server X ${cfg.display} non raggiungibile: ${e.message}`
+            )
+          }
+          ch.close()
+        })
+        ch.on('close', () => sock.destroy())
+        sock.on('close', () => ch.close())
+      }
+      ch.on('data', onSetup)
+      ch.on('error', () => {})
+    })
+  }
+
+  private shellChannel(
+    cols: number,
+    rows: number,
+    onData: (data: string) => void,
+    onExit: (code: number | null) => void,
+    x11?: { single: boolean; screen: number; protocol: string; cookie: string }
   ): Promise<ShellHandle> {
     return new Promise((resolve, reject) => {
-      this.client.shell({ term: 'xterm-256color', cols, rows }, (err, stream: ClientChannel) => {
+      const cb = (err: Error | undefined, stream: ClientChannel): void => {
         if (err) return reject(err)
         const out = new StringDecoder('utf8')
         const errOut = new StringDecoder('utf8')
@@ -148,7 +226,9 @@ export class SshConnection extends EventEmitter<{ close: [reason?: string] }> {
           resize: (c, r) => stream.setWindow(r, c, 0, 0),
           close: () => stream.close()
         })
-      })
+      }
+      if (x11) this.client.shell({ term: 'xterm-256color', cols, rows }, { x11 }, cb)
+      else this.client.shell({ term: 'xterm-256color', cols, rows }, cb)
     })
   }
 

@@ -12,6 +12,8 @@ interface Session {
   conn: SshConnection
   fs: RemoteFs
   hostId: string
+  /** X display for X11 forwarding, if enabled. */
+  x11?: string
   /** SFTP connections reserved for the transfer queue. */
   pool: SftpPool
   shell?: ShellHandle
@@ -46,6 +48,7 @@ export class SessionManager {
       conn,
       fs: new RemoteFs(() => conn.sftp()),
       hostId: `${opts.username}@${hostId(opts.host, opts.port)}`,
+      x11: opts.x11,
       pool,
       pending: '',
       flushScheduled: false
@@ -69,7 +72,8 @@ export class SessionManager {
         this.flush(sessionId, s)
         s.shell = undefined
         this.emit('term:exit', { sessionId, code })
-      }
+      },
+      s.x11
     )
   }
 

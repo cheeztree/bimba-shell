@@ -26,6 +26,8 @@ export interface TestServerOptions {
   port?: number
   /** Port forwarding (direct-tcpip and tcpip-forward); default on. */
   forwarding?: boolean
+  /** Accept X11 forwarding requests; default on. Shell commands "xtest" / "xtest-bad" open an X connection back. */
+  x11?: boolean
 }
 
 export interface TestServer {
@@ -143,6 +145,14 @@ export async function startTestServer(opts: TestServerOptions = {}): Promise<Tes
         const session = accept()
         let cols = 80
         let rows = 24
+        let x11Cookie: string | null = null
+        session.on('x11', (acceptX11, rejectX11, info) => {
+          if (opts.x11 === false) return rejectX11?.()
+          // ssh2 hands the cookie over as the raw bytes of its hex text
+          const c = info.cookie as unknown as Buffer | string
+          x11Cookie = Buffer.isBuffer(c) ? c.toString('latin1') : c
+          acceptX11?.()
+        })
         session.on('pty', (acceptPty, _reject, info) => {
           cols = info.cols
           rows = info.rows
@@ -165,6 +175,23 @@ export async function startTestServer(opts: TestServerOptions = {}): Promise<Tes
               if (ch === '\r') {
                 const cmd = line
                 line = ''
+                if (cmd === 'xtest' || cmd === 'xtest-bad') {
+                  if (!x11Cookie) {
+                    stream.write('\r\nno x11\r\n' + prompt())
+                    continue
+                  }
+                  const cookie = Buffer.from(cmd === 'xtest' ? x11Cookie : 'ff'.repeat(16), 'hex')
+                  const name = Buffer.concat([Buffer.from('MIT-MAGIC-COOKIE-1', 'latin1'), Buffer.alloc(2)]) // padded to 20
+                  const head = Buffer.from([0x6c, 0, 11, 0, 0, 0, 18, 0, 16, 0, 0, 0])
+                  client.x11('127.0.0.1', 0, (err, ch) => {
+                    if (err) return void stream.write('\r\nX-ERR\r\n')
+                    ch.on('data', (d: Buffer) => stream.write(`\r\nX-REPLY:${d.toString()}\r\n`))
+                    ch.on('close', () => stream.write('\r\nX-CLOSED\r\n'))
+                    ch.write(Buffer.concat([head, name, cookie, Buffer.from('EXTRA')]))
+                  })
+                  stream.write('\r\n' + prompt())
+                  continue
+                }
                 if (cmd === 'exit') {
                   stream.write('\r\nbye\r\n')
                   stream.exit(0)

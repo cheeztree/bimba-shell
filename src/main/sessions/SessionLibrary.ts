@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { ConnectOptions, FolderOp, ImportCandidate, SavedSession, SavedSessionInput, SavedState, SecretUpdate } from '@shared/ipc'
 import { readJson, writeJsonAtomic } from '../storage/jsonFile'
 import type { Vault } from '../storage/Vault'
+import { isValidDisplay } from '../ssh/x11'
 
 /** sessions.json: saved sessions and folders. Never contains secrets (see Vault). */
 interface SessionsFile {
@@ -141,7 +142,7 @@ export class SessionLibrary {
         : s.auth.type === 'key'
           ? { type: 'key', privateKeyPath: s.auth.privateKeyPath, passphrase: secret }
           : s.auth
-    return { opts: { host: s.host, port: s.port, username: s.username, auth, keepaliveInterval: s.keepaliveInterval }, name: s.name }
+    return { opts: { host: s.host, port: s.port, username: s.username, auth, keepaliveInterval: s.keepaliveInterval, ...(s.x11 ? { x11: s.x11 } : {}) }, name: s.name }
   }
 
   async touch(id: string): Promise<void> {
@@ -215,6 +216,12 @@ function validate(input: SavedSessionInput): Omit<SavedSession, 'id' | 'hasSecre
         : auth.type === 'agent'
           ? { type: 'agent', agent: auth.agent ?? 'auto' }
           : { type: auth.type },
-    keepaliveInterval: input.keepaliveInterval
+    keepaliveInterval: input.keepaliveInterval,
+    ...(input.x11?.trim() ? { x11: validDisplay(input.x11) } : {})
   }
+}
+
+function validDisplay(d: string): string {
+  if (!isValidDisplay(d)) throw new Error(`Display X11 non valido: "${d.trim()}" (esempio: localhost:0)`)
+  return d.trim()
 }

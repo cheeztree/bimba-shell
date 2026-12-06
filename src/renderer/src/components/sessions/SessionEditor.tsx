@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { SavedAuth, SavedSession, SavedState, SecretUpdate } from '@shared/ipc'
 import { cleanIpcError } from '../../state/library'
 import { ensureVault } from './VaultDialogs'
+import { validX11Display, X11Field } from './X11Field'
 
 interface Props {
   /** Session to edit; absent = new session. */
@@ -26,6 +27,7 @@ export function SessionEditor({ initial, defaultFolder, folders, onClose, onSave
   const [agent, setAgent] = useState<'auto' | 'openssh' | 'pageant'>(initial?.auth.type === 'agent' ? (initial.auth.agent ?? 'auto') : 'auto')
   const [secret, setSecret] = useState('')
   const [forget, setForget] = useState(false)
+  const [x11, setX11] = useState<string | null>(initial?.x11 ?? null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const hasSecret = !!initial?.hasSecret && initial.auth.type === authKind
@@ -45,6 +47,7 @@ export function SessionEditor({ initial, defaultFolder, folders, onClose, onSave
     }
     const auth: SavedAuth =
       authKind === 'key' ? { type: 'key', privateKeyPath: keyPath } : authKind === 'agent' ? { type: 'agent', agent } : { type: authKind }
+    if (x11 !== null && !validX11Display(x11)) return setError('Display X11 non valido (esempio: localhost:0)')
     const update: SecretUpdate = !takesSecret ? { kind: 'clear' } : secret ? { kind: 'set', value: secret } : forget ? { kind: 'clear' } : { kind: 'keep' }
     if (update.kind === 'set') {
       const ok = await ensureVault('Per salvare la password della sessione serve la master password.')
@@ -57,7 +60,7 @@ export function SessionEditor({ initial, defaultFolder, folders, onClose, onSave
     try {
       const { state, id } = await window.workbench.invoke(
         'saved:save',
-        { id: initial?.id, name, folder, host: h, port: p, username: u, auth, keepaliveInterval: initial?.keepaliveInterval },
+        { id: initial?.id, name, folder, host: h, port: p, username: u, auth, keepaliveInterval: initial?.keepaliveInterval, ...(x11 !== null ? { x11: x11.trim() } : {}) },
         update
       )
       onSaved(state, id, connect)
@@ -163,6 +166,7 @@ export function SessionEditor({ initial, defaultFolder, folders, onClose, onSave
             Dimentica la {authKind === 'password' ? 'password' : 'passphrase'} salvata
           </label>
         )}
+        <X11Field display={x11} onChange={setX11} />
         {error && <div className="error">{error}</div>}
         <div className="actions">
           <button type="button" onClick={onClose}>
