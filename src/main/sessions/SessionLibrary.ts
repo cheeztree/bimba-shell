@@ -3,6 +3,7 @@ import type { ConnectOptions, FolderOp, ImportCandidate, SavedSession, SavedSess
 import { readJson, writeJsonAtomic } from '../storage/jsonFile'
 import type { Vault } from '../storage/Vault'
 import { isValidDisplay } from '../ssh/x11'
+import { isValidTmuxName, tmuxNameFor } from '@shared/tmux'
 
 /** sessions.json: saved sessions and folders. Never contains secrets (see Vault). */
 interface SessionsFile {
@@ -133,7 +134,7 @@ export class SessionLibrary {
   }
 
   /** Options for SessionManager.connect, with the stored secret if the vault is unlocked. */
-  async connectOptions(id: string): Promise<{ opts: ConnectOptions; name: string }> {
+  async connectOptions(id: string, tmuxName?: string): Promise<{ opts: ConnectOptions; name: string }> {
     const s = await this.get(id)
     const secret = this.vault.get(id)
     const auth: ConnectOptions['auth'] =
@@ -142,7 +143,7 @@ export class SessionLibrary {
         : s.auth.type === 'key'
           ? { type: 'key', privateKeyPath: s.auth.privateKeyPath, passphrase: secret }
           : s.auth
-    return { opts: { host: s.host, port: s.port, username: s.username, auth, keepaliveInterval: s.keepaliveInterval, ...(s.x11 ? { x11: s.x11 } : {}) }, name: s.name }
+    return { opts: { host: s.host, port: s.port, username: s.username, auth, keepaliveInterval: s.keepaliveInterval, ...(s.x11 ? { x11: s.x11 } : {}), ...(s.tmux ? { tmux: isValidTmuxName(tmuxName) ? tmuxName : tmuxNameFor(id) } : {}) }, name: s.name }
   }
 
   async touch(id: string): Promise<void> {
@@ -217,7 +218,8 @@ function validate(input: SavedSessionInput): Omit<SavedSession, 'id' | 'hasSecre
           ? { type: 'agent', agent: auth.agent ?? 'auto' }
           : { type: auth.type },
     keepaliveInterval: input.keepaliveInterval,
-    ...(input.x11?.trim() ? { x11: validDisplay(input.x11) } : {})
+    ...(input.x11?.trim() ? { x11: validDisplay(input.x11) } : {}),
+    ...(input.tmux === true ? { tmux: true } : {})
   }
 }
 

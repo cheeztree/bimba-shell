@@ -15,9 +15,12 @@ interface Props {
   closed: boolean
   /** Current folder reported by the shell via OSC 7. */
   onCwd?: (path: string) => void
+  /** Typed into the shell once it is open (previous session: back to the same folder). */
+  startInput?: string
 }
 
-export function TerminalView({ sessionId, active, closed, onCwd }: Props): React.JSX.Element {
+export function TerminalView({ sessionId, active, closed, onCwd, startInput }: Props): React.JSX.Element {
+  const startInputRef = useRef(startInput)
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
@@ -46,8 +49,18 @@ export function TerminalView({ sessionId, active, closed, onCwd }: Props): React
     const search = new SearchAddon()
     term.loadAddon(fit)
     term.loadAddon(search)
-    term.open(hostRef.current!)
-    fit.fit()
+    // xterm measures the font when it opens: in a hidden tab (previous session, background) it would
+    // measure nothing and space letters wrongly, so it opens the first time the tab is visible.
+    let opened = false
+    const openIfVisible = (): void => {
+      if (!hostRef.current?.offsetParent) return
+      if (!opened) {
+        term.open(hostRef.current)
+        opened = true
+      }
+      fit.fit()
+    }
+    openIfVisible()
     termRef.current = term
 
     // OSC 7: "file://host/path" sent by the shell at each prompt.
@@ -164,13 +177,14 @@ export function TerminalView({ sessionId, active, closed, onCwd }: Props): React
     })
     const resizeSub = term.onResize(({ cols, rows }) => window.workbench.send('term:resize', sessionId, cols, rows))
 
-    void window.workbench.invoke('term:open', sessionId, term.cols, term.rows).catch((e: Error) => {
+    void window.workbench.invoke('term:open', sessionId, term.cols, term.rows).then(() => {
+      if (startInputRef.current) window.workbench.send('term:write', sessionId, startInputRef.current)
+      startInputRef.current = undefined
+    }, (e: Error) => {
       term.write(`\r\n\x1b[31mImpossibile aprire la shell: ${e.message}\x1b[0m\r\n`)
     })
 
-    const ro = new ResizeObserver(() => {
-      if (hostRef.current?.offsetParent) fit.fit()
-    })
+    const ro = new ResizeObserver(openIfVisible)
     ro.observe(hostRef.current!)
     const host = hostRef.current!
 

@@ -44,7 +44,15 @@ Server SSH+SFTP di prova per test manuali: `node scripts/test-sshd.mts 2222` (ut
 
 ## Riprendere la sessione precedente
 
-Se alla chiusura erano aperte delle connessioni, alla riapertura il programma chiede **Riprendere la sessione precedente?** con l'elenco delle schede. **Riprendi** le riapre nello stesso ordine, con la stessa vista (terminale o file manager) e la stessa scheda in primo piano, riconnettendole una alla volta; **No, inizia da zero** le dimentica. L'elenco sta in `data/last-session.json` e non contiene mai password o passphrase: le sessioni salvate usano quelle cifrate nel vault, le connessioni rapide le chiedono di nuovo. Non vengono ripresi la cartella corrente né il contenuto del terminale (i comandi in esecuzione sul server terminano con la disconnessione).
+Se alla chiusura erano aperte delle connessioni, alla riapertura il programma chiede **Riprendere la sessione precedente?** con l'elenco delle schede. **Riprendi** le riapre nello stesso ordine, con la stessa vista (terminale o file manager) e la stessa scheda in primo piano, riconnettendole una alla volta; **No, inizia da zero** le dimentica. L'elenco sta in `data/last-session.json` e non contiene mai password o passphrase: le sessioni salvate usano quelle cifrate nel vault, le connessioni rapide le chiedono di nuovo.
+
+Riprendendo, ogni scheda torna anche nelle sue cartelle: i pannelli del file manager e il pannello SFTP accanto al terminale si riaprono dov'erano, e il terminale fa `cd` nella cartella di prima. Per il terminale la cartella si conosce solo se la shell la comunica (OSC 7: molte distribuzioni lo fanno già, altrimenti **⋯ → Attiva aggancio cartella nel terminale**, che alla ripresa viene riattivato); se non la comunica, il terminale parte dalla home e non viene scritto nulla.
+
+Il contenuto del terminale e i programmi in esecuzione non tornano: quando la connessione si chiude è il server a chiudere la shell. Per ritrovarli serve tmux (sotto).
+
+## Mantieni la sessione sul server (tmux)
+
+Nella sessione salvata, **Mantieni la sessione sul server (tmux)** fa girare il terminale dentro tmux sul server. Chiudendo la scheda, il programma o perdendo la connessione, la sessione resta viva: i comandi continuano, e alla riconnessione (anche da "Riprendi la sessione precedente" o con **Riprova**) si ritrova la stessa schermata con la stessa cartella. Ogni sessione salvata usa un suo nome tmux (`sshwb-…`; una seconda scheda della stessa sessione ne prende uno diverso). Per chiudere davvero la sessione sul server si scrive `exit`. Serve tmux installato sul server: se manca, si apre una shell normale con un avviso. Dentro tmux "Segui terminale" non riceve la cartella corrente (tmux non la inoltra).
 
 ## Tema
 

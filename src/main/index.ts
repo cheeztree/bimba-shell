@@ -317,12 +317,12 @@ handle('saved:delete', (ids) => library.remove(ids))
 handle('saved:move', (ids, folder) => library.move(ids, folder))
 handle('saved:duplicate', (id) => library.duplicate(id))
 handle('saved:folder', (op) => library.folder(op))
-handle('saved:connect', async (id) => {
+handle('saved:connect', async (id, tmuxName) => {
   await vaultReady
-  const { opts, name } = await library.connectOptions(id)
+  const { opts, name } = await library.connectOptions(id, tmuxName)
   const sessionId = await sessions.connect(opts)
   void library.touch(id)
-  return { sessionId, title: name }
+  return { sessionId, title: name, ...(opts.tmux ? { tmux: opts.tmux } : {}) }
 })
 handle('import:scan', async () => library.markExisting([...(await scanSshConfig()), ...(await scanPutty())]))
 handle('import:apply', (items) => library.importSessions(items))

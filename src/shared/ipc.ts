@@ -23,6 +23,8 @@ export interface ConnectOptions {
   keepaliveInterval?: number
   /** X11 forwarding to this X display on the PC (e.g. "localhost:0"); missing = off. */
   x11?: string
+  /** Run the terminal inside this tmux session on the server (reattached on reconnect). */
+  tmux?: string
 }
 
 export type SessionStatus =
@@ -298,6 +300,8 @@ export interface SavedSession {
   keepaliveInterval?: number
   /** X11 forwarding to this X display on the PC (e.g. "localhost:0"); missing = off. */
   x11?: string
+  /** Keep the terminal alive on the server with tmux. */
+  tmux?: boolean
   /** A password / passphrase for this session is stored in the vault. */
   hasSecret: boolean
   lastUsed?: number
@@ -404,7 +408,8 @@ export interface InvokeChannels {
   'saved:duplicate': (id: string) => SavedState
   'saved:folder': (op: FolderOp) => SavedState
   /** Connect a saved session; its stored secret (if unlocked) never leaves the main process. */
-  'saved:connect': (id: string) => { sessionId: SessionId; title: string }
+  /** tmuxName: which tmux session to (re)attach, for sessions that use tmux. */
+  'saved:connect': (id: string, tmuxName?: string) => { sessionId: SessionId; title: string; tmux?: string }
   'import:scan': () => ImportCandidate[]
   'import:apply': (items: ImportCandidate[]) => SavedState
   /** Download a remote file, open it in the external editor and upload it at every save. */

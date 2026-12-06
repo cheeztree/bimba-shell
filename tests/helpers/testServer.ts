@@ -5,7 +5,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
 import { join, posix } from 'node:path'
 import net, { type AddressInfo } from 'node:net'
-import ssh2, { type Connection, type ParsedKey } from 'ssh2'
+import ssh2, { type Connection, type ParsedKey, type ServerChannel } from 'ssh2'
 import { attachSftp, type SftpBackendOptions } from './sftpServer.ts'
 
 const { Server, utils } = ssh2
@@ -28,7 +28,25 @@ export interface TestServerOptions {
   forwarding?: boolean
   /** Accept X11 forwarding requests; default on. Shell commands "xtest" / "xtest-bad" open an X connection back. */
   x11?: boolean
+  /**
+   * tmux on the server (default on): "tmux new-session -A -s NAME" runs the toy shell in a session that
+   * survives disconnection and is reattached by name. Shell commands: "count" (prints a tick every 300 ms), "stop".
+   */
+  tmux?: boolean
 }
+
+interface ToyShell {
+  cwd: string
+  line: string
+  /** tmux session name; its output is kept for the next attach. */
+  tmux?: string
+  history: string
+  out: ((s: string) => void) | null
+  timer?: ReturnType<typeof setInterval>
+  ticks: number
+}
+const newToyShell = (tmux?: string): ToyShell => ({ cwd: '/home/tester', line: '', tmux, history: '', out: null, ticks: 0 })
+const toyPrompt = (st: ToyShell): string => `\x1b]7;file://testhost${encodeURI(st.cwd)}\x07$ `
 
 export interface TestServer {
   port: number
@@ -67,6 +85,7 @@ export async function startTestServer(opts: TestServerOptions = {}): Promise<Tes
   const allowedKey = opts.authorizedKey ? (utils.parseKey(opts.authorizedKey) as ParsedKey) : null
 
   const clients = new Set<Connection>()
+  const tmuxSessions = new Map<string, ToyShell>()
   const server = new Server({ hostKeys: [hostKey] }, (client: Connection) => {
     clients.add(client)
     const forwards = new Map<number, net.Server>()
@@ -163,60 +182,107 @@ export async function startTestServer(opts: TestServerOptions = {}): Promise<Tes
           rows = info.rows
           acceptWc?.()
         })
-        session.on('shell', (acceptShell) => {
-          const stream = acceptShell()
-          let line = ''
-          let cwd = '/home/tester'
-          // OSC 7 like a configured bash prompt, so "follow terminal" can be tested
-          const prompt = (): string => `\x1b]7;file://testhost${encodeURI(cwd)}\x07$ `
-          stream.write('welcome àèìòù ✓\r\n' + prompt())
+        /** Feeds a toy shell from a channel. With tmux the shell outlives the channel (state kept on the server). */
+        const attach = (st: ToyShell, stream: ServerChannel, banner: string): void => {
+          const writer = (s: string): void => void stream.write(s)
+          st.out = writer
+          stream.write(banner)
+          const emit = (s: string): void => {
+            if (st.tmux) st.history = (st.history + s).slice(-20000)
+            st.out?.(s)
+          }
+          const prompt = (): string => `\x1b]7;file://testhost${encodeURI(st.cwd)}\x07$ `
+          stream.on('close', () => {
+            if (st.out === writer) st.out = null
+            // without tmux the shell and its programs die with the connection
+            if (!st.tmux) clearInterval(st.timer)
+          })
           stream.on('data', (d: Buffer) => {
             for (const ch of d.toString('utf8')) {
-              if (ch === '\r') {
-                const cmd = line
-                line = ''
-                if (cmd === 'xtest' || cmd === 'xtest-bad') {
-                  if (!x11Cookie) {
-                    stream.write('\r\nno x11\r\n' + prompt())
-                    continue
-                  }
-                  const cookie = Buffer.from(cmd === 'xtest' ? x11Cookie : 'ff'.repeat(16), 'hex')
-                  const name = Buffer.concat([Buffer.from('MIT-MAGIC-COOKIE-1', 'latin1'), Buffer.alloc(2)]) // padded to 20
-                  const head = Buffer.from([0x6c, 0, 11, 0, 0, 0, 18, 0, 16, 0, 0, 0])
-                  client.x11('127.0.0.1', 0, (err, ch) => {
-                    if (err) return void stream.write('\r\nX-ERR\r\n')
-                    ch.on('data', (d: Buffer) => stream.write(`\r\nX-REPLY:${d.toString()}\r\n`))
-                    ch.on('close', () => stream.write('\r\nX-CLOSED\r\n'))
-                    ch.write(Buffer.concat([head, name, cookie, Buffer.from('EXTRA')]))
-                  })
-                  stream.write('\r\n' + prompt())
+              if (ch !== '\r') {
+                st.line += ch
+                emit(ch)
+                continue
+              }
+              const cmd = st.line.trim()
+              st.line = ''
+              if (cmd === 'xtest' || cmd === 'xtest-bad') {
+                if (!x11Cookie) {
+                  emit('\r\nno x11\r\n' + prompt())
                   continue
                 }
-                if (cmd === 'exit') {
-                  stream.write('\r\nbye\r\n')
-                  stream.exit(0)
-                  stream.end()
-                  return
-                }
-                let out = cmd === 'size' ? `${cols}x${rows}` : `you said: ${cmd}`
-                const cd = /^cd\s+(.+)$/.exec(cmd)
-                if (cd) {
-                  cwd = cd[1].startsWith('/') ? cd[1] : `${cwd.replace(/\/$/, '')}/${cd[1]}`
-                  out = ''
-                }
-                stream.write(`\r\n${out ? out + '\r\n' : ''}${prompt()}`)
-              } else {
-                line += ch
-                stream.write(ch)
+                const cookie = Buffer.from(cmd === 'xtest' ? x11Cookie : 'ff'.repeat(16), 'hex')
+                const name = Buffer.concat([Buffer.from('MIT-MAGIC-COOKIE-1', 'latin1'), Buffer.alloc(2)]) // padded to 20
+                const head = Buffer.from([0x6c, 0, 11, 0, 0, 0, 18, 0, 16, 0, 0, 0])
+                client.x11('127.0.0.1', 0, (err, xch) => {
+                  if (err) return void emit('\r\nX-ERR\r\n')
+                  xch.on('data', (xd: Buffer) => emit(`\r\nX-REPLY:${xd.toString()}\r\n`))
+                  xch.on('close', () => emit('\r\nX-CLOSED\r\n'))
+                  xch.write(Buffer.concat([head, name, cookie, Buffer.from('EXTRA')]))
+                })
+                emit('\r\n' + prompt())
+                continue
               }
+              if (cmd === 'exit') {
+                emit('\r\nbye\r\n')
+                clearInterval(st.timer)
+                if (st.tmux) tmuxSessions.delete(st.tmux)
+                stream.exit(0)
+                stream.end()
+                return
+              }
+              // a long-running program: prints a tick every 300 ms until "stop"
+              if (cmd === 'count') {
+                clearInterval(st.timer)
+                st.timer = setInterval(() => emit(`tick ${++st.ticks}\r\n`), 300)
+                emit('\r\n')
+                continue
+              }
+              if (cmd === 'stop') {
+                clearInterval(st.timer)
+                emit('\r\n' + prompt())
+                continue
+              }
+              let out = cmd === 'size' ? `${cols}x${rows}` : `you said: ${cmd}`
+              let words: string[] = []
+              try {
+                words = shellWords(cmd)
+              } catch {
+                /* not a cd */
+              }
+              if (words[0] === 'cd') {
+                const target = words.filter((w) => w !== '--')[1] ?? '/home/tester'
+                st.cwd = target.startsWith('/') ? target : `${st.cwd.replace(/\/$/, '')}/${target}`
+                out = ''
+              }
+              emit(`\r\n${out ? out + '\r\n' : ''}${prompt()}`)
             }
           })
+        }
+        session.on('shell', (acceptShell) => {
+          const st = newToyShell()
+          attach(st, acceptShell(), 'welcome àèìòù ✓\r\n' + toyPrompt(st))
         })
         session.on('sftp', (acceptSftp, rejectSftp) => {
           if (!opts.sftp) return rejectSftp()
           attachSftp(acceptSftp(), opts.sftp)
         })
         session.on('exec', (acceptExec, _reject, info) => {
+          const tm = /tmux new-session -A -s ([A-Za-z0-9_-]+)/.exec(info.command)
+          if (tm) {
+            const stream = acceptExec()
+            if (opts.tmux === false) {
+              // what the wrapper in shared/tmux.ts prints before falling back to a login shell
+              const st = newToyShell()
+              // the message comes from the command itself, as the real sh would print it
+              const msg = /"(tmux non trovato[^"]*)"/.exec(info.command)?.[1] ?? 'tmux?'
+              return attach(st, stream, `\x1b[33m[tmux] ${msg}\x1b[0m\r\nwelcome àèìòù ✓\r\n` + toyPrompt(st))
+            }
+            const old = tmuxSessions.get(tm[1])
+            const st = old ?? newToyShell(tm[1])
+            tmuxSessions.set(tm[1], st)
+            return attach(st, stream, old ? `[tmux ${tm[1]} riagganciata]\r\n${st.history}` : `[tmux ${tm[1]} nuova]\r\n` + toyPrompt(st))
+          }
           const stream = acceptExec()
           void runExec(info.command, opts.sftp?.root).then(
             ({ out, err, code }) => {
@@ -250,6 +316,7 @@ export async function startTestServer(opts: TestServerOptions = {}): Promise<Tes
     close: () =>
       new Promise<void>((resolve) => {
         for (const c of clients) c.end()
+        for (const t of tmuxSessions.values()) clearInterval(t.timer)
         server.close(() => resolve())
       }),
     dropClients: () => {

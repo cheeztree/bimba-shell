@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { stripSecrets, type RestoreState, type RestoreTab } from "@shared/restore";
+import { stripSecrets, type Places, type RestoreState, type RestoreTab } from "@shared/restore";
+import { tmuxNameFor } from "@shared/tmux";
 import { RestoreDialog } from "./components/RestoreDialog";
 import type {
   ConnectOptions,
@@ -40,6 +41,10 @@ interface Tab {
   savedId?: string;
   /** Quick connection without secrets (for "Riprova" and the next start). */
   quick?: ConnectOptions;
+  /** tmux session on the server this tab's terminal lives in. */
+  tmux?: string;
+  /** Folders to go back to when the terminal / panels open (previous session, Riprova). */
+  places?: Places;
 }
 
 export function App(): React.JSX.Element {
@@ -120,21 +125,39 @@ export function App(): React.JSX.Element {
     }
   };
 
+  /** Live view of the tabs, for callbacks that run later (connections in progress). */
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  /** Where each tab's terminal and panels are now (kept out of state: changes on every navigation). */
+  const placesRef = useRef(new Map<string, Places>());
+
   /** Saved session: the tab opens at once and shows progress / errors itself. */
   const connectSaved = async (
     savedId: string,
     reuseKey?: string,
-    restoring?: { viewMode: ViewMode },
+    restoring?: { viewMode: ViewMode; tmux?: string },
   ): Promise<void> => {
     const s = getLibrary().saved.sessions.find((x) => x.id === savedId);
     if (!s) return;
     const key = reuseKey ?? crypto.randomUUID();
+    const prev = tabsRef.current.find((t) => t.key === key);
+    // tmux: the same server-side session as before (reconnect / previous session), else a free name
+    const tmux = s.tmux
+      ? (restoring?.tmux ??
+        prev?.tmux ??
+        tmuxNameFor(
+          savedId,
+          tabsRef.current.filter((t) => t.key !== key).map((t) => t.tmux ?? ""),
+        ))
+      : undefined;
     const base: Tab = {
       key,
       title: s.name,
       status: { state: "connecting" },
-      viewMode: restoring?.viewMode ?? "terminal",
+      viewMode: restoring?.viewMode ?? prev?.viewMode ?? "terminal",
       savedId,
+      tmux,
+      places: placesRef.current.get(key),
     };
     setTabs((ts) =>
       reuseKey ? ts.map((t) => (t.key === key ? base : t)) : [...ts, base],
@@ -147,12 +170,15 @@ export function App(): React.JSX.Element {
       );
     }
     try {
-      const { sessionId, title } = await window.workbench.invoke(
-        "saved:connect",
-        savedId,
-      );
-      const hostId = await window.workbench.invoke("ssh:hostId", sessionId);
-      patchTab(key, { sessionId, hostId, title, status: { state: "ready" } });
+      const r = await window.workbench.invoke("saved:connect", savedId, tmux);
+      const hostId = await window.workbench.invoke("ssh:hostId", r.sessionId);
+      patchTab(key, {
+        sessionId: r.sessionId,
+        hostId,
+        title: r.title,
+        tmux: r.tmux,
+        status: { state: "ready" },
+      });
     } catch (e) {
       patchTab(key, { status: { state: "error", message: cleanIpcError(e) } });
     }
@@ -160,7 +186,12 @@ export function App(): React.JSX.Element {
 
   /** Quick connection reopened (previous session or "Riprova"): the password is asked again. */
   const connectQuick = async (key: string, opts: ConnectOptions): Promise<void> => {
-    patchTab(key, { status: { state: "connecting" }, sessionId: undefined, hostId: undefined });
+    patchTab(key, {
+      status: { state: "connecting" },
+      sessionId: undefined,
+      hostId: undefined,
+      places: placesRef.current.get(key),
+    });
     try {
       const { sessionId } = await window.workbench.invoke("ssh:connect", opts);
       const hostId = await window.workbench.invoke("ssh:hostId", sessionId);
@@ -200,21 +231,23 @@ export function App(): React.JSX.Element {
   const resume = async (r: RestoreState): Promise<void> => {
     setRestoreOffer(null);
     const planned = r.tabs.map((t) => ({ t, key: crypto.randomUUID() }));
-    setTabs((ts) => [
-      ...ts,
-      ...planned.map(({ t, key }): Tab => ({
-        key,
-        title: restoreTitle(t),
-        status: { state: "connecting" },
-        viewMode: t.viewMode,
-        ...(t.kind === "saved" ? { savedId: t.savedId } : { quick: t.opts }),
-      })),
-    ]);
+    for (const { t, key } of planned) if (t.places) placesRef.current.set(key, t.places);
+    const placeholders = planned.map(({ t, key }): Tab => ({
+      key,
+      title: restoreTitle(t),
+      status: { state: "connecting" },
+      viewMode: t.viewMode,
+      places: t.places,
+      ...(t.kind === "saved" ? { savedId: t.savedId, tmux: t.tmux } : { quick: t.opts }),
+    }));
+    tabsRef.current = [...tabsRef.current, ...placeholders];
+    setTabs((ts) => [...ts, ...placeholders]);
     setActive(planned[r.active]?.key ?? planned[0]?.key ?? null);
     restoreDecided.current = true;
     // one at a time, so host key and password requests come in order
     for (const { t, key } of planned) {
-      if (t.kind === "saved") await connectSaved(t.savedId, key, { viewMode: t.viewMode });
+      if (t.kind === "saved")
+        await connectSaved(t.savedId, key, { viewMode: t.viewMode, tmux: t.tmux });
       else await connectQuick(key, t.opts);
     }
   };
@@ -224,28 +257,41 @@ export function App(): React.JSX.Element {
     lastRestore.current = "";
     void window.workbench.invoke("restore:set", { tabs: [], active: 0 });
   };
-  useEffect(() => {
+  const saveRestore = useCallback((): void => {
     if (!restoreDecided.current) return;
-    const kept = tabs.filter((t) => t.savedId || t.quick);
+    const kept = tabsRef.current.filter((t) => t.savedId || t.quick);
     const state: RestoreState = {
-      tabs: kept.map((t): RestoreTab =>
-        t.savedId
-          ? { kind: "saved", savedId: t.savedId, viewMode: t.viewMode }
-          : { kind: "quick", title: t.title, opts: t.quick!, viewMode: t.viewMode },
-      ),
-      active: Math.max(0, kept.findIndex((t) => t.key === active)),
+      tabs: kept.map((t): RestoreTab => {
+        const places = placesRef.current.get(t.key);
+        const extra = places ? { places } : {};
+        return t.savedId
+          ? { kind: "saved", savedId: t.savedId, viewMode: t.viewMode, ...extra, ...(t.tmux ? { tmux: t.tmux } : {}) }
+          : { kind: "quick", title: t.title, opts: t.quick!, viewMode: t.viewMode, ...extra };
+      }),
+      active: Math.max(0, kept.findIndex((t) => t.key === activeRef.current)),
     };
     const json = JSON.stringify(state);
     if (json === lastRestore.current) return;
     lastRestore.current = json;
     void window.workbench.invoke("restore:set", state);
-  }, [tabs, active, restoreOffer]);
+  }, []);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  useEffect(saveRestore, [tabs, active, restoreOffer, saveRestore]);
+  const onPlaces = useCallback(
+    (key: string, p: Partial<Places>): void => {
+      placesRef.current.set(key, { ...placesRef.current.get(key), ...p });
+      saveRestore();
+    },
+    [saveRestore],
+  );
 
   const closeTab = useCallback((key: string) => {
     setTabs((ts) => {
       const tab = ts.find((t) => t.key === key);
       if (tab?.sessionId)
         void window.workbench.invoke("ssh:disconnect", tab.sessionId);
+      placesRef.current.delete(key);
       const rest = ts.filter((t) => t.key !== key);
       setActive((a) => (a === key ? (rest.at(-1)?.key ?? null) : a));
       return rest;
@@ -536,6 +582,9 @@ export function App(): React.JSX.Element {
                       active={t.key === active}
                       closed={t.status.state === "closed"}
                       viewMode={multi.on ? "terminal" : t.viewMode}
+                      resume={t.places}
+                      tmux={!!t.tmux}
+                      onPlaces={(p) => onPlaces(t.key, p)}
                     />
                   ) : (
                     <div className="connecting">

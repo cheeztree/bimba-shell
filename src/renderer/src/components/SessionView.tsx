@@ -7,6 +7,7 @@ import { Splitter } from './Splitter'
 import { TerminalView } from './TerminalView'
 import { SyncDialog } from './files/SyncDialog'
 import { dismissWatch, useSyncWatches } from '../state/sync'
+import type { Places } from '@shared/restore'
 
 interface Props {
   sessionId: SessionId
@@ -14,7 +15,16 @@ interface Props {
   active: boolean
   closed: boolean
   viewMode: ViewMode
+  /** Previous session: where terminal and panels were. */
+  resume?: Places
+  /** Terminal runs in tmux: it keeps its own folder, nothing to type. */
+  tmux?: boolean
+  /** Reports folders as they change (for the next start). */
+  onPlaces?: (p: Partial<Places>) => void
 }
+
+/** POSIX single quotes. */
+const shq = (s: string): string => "'" + s.split("'").join("'\\''") + "'"
 
 // Bash and zsh: report the current folder with OSC 7 at every prompt. Leading space keeps it out of history.
 const OSC7_HOOK =
@@ -24,7 +34,14 @@ const OSC7_HOOK =
 
 const DOCK_LABELS: Record<DockSide, string> = { left: 'A sinistra', right: 'A destra', bottom: 'Sotto', hidden: 'Nascondi' }
 
-export function SessionView({ sessionId, hostId, active, closed, viewMode }: Props): React.JSX.Element {
+export function SessionView({ sessionId, hostId, active, closed, viewMode, resume, tmux, onPlaces }: Props): React.JSX.Element {
+  const placesRef = useRef(onPlaces)
+  placesRef.current = onPlaces
+  const report = (p: Partial<Places>): void => placesRef.current?.(p)
+  // the folder is known only if the shell reported it, so it is a POSIX shell that understands cd
+  const [startInput] = useState(() =>
+    !tmux && resume?.term ? `${resume.hook ? OSC7_HOOK : ''} cd -- ${shq(resume.term)}\r` : undefined
+  )
   const { layout } = useSettings()
   const remote: FsRef = { kind: 'remote', sessionId }
   const [cwd, setCwd] = useState<string | null>(null)
@@ -33,6 +50,9 @@ export function SessionView({ sessionId, hostId, active, closed, viewMode }: Pro
   const termAreaRef = useRef<HTMLDivElement>(null)
   // Keep the file manager mounted once opened: switching views is instant and keeps its state.
   const [filesOpened, setFilesOpened] = useState(false)
+  useEffect(() => {
+    if (resume?.hook) report({ hook: true })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (viewMode === 'files') setFilesOpened(true)
   }, [viewMode])
@@ -50,7 +70,10 @@ export function SessionView({ sessionId, hostId, active, closed, viewMode }: Pro
       { label: 'Segui la cartella del terminale', checked: follow, onClick: () => setFollow((f) => !f) },
       {
         label: 'Attiva aggancio cartella nel terminale (bash/zsh)',
-        onClick: () => window.workbench.send('term:write', sessionId, OSC7_HOOK)
+        onClick: () => {
+          window.workbench.send('term:write', sessionId, OSC7_HOOK)
+          report({ hook: true })
+        }
       }
     ]
     setMenu({ x: r.right - 280, y: r.bottom + 2, items })
@@ -71,7 +94,10 @@ export function SessionView({ sessionId, hostId, active, closed, viewMode }: Pro
         <FilePanel
           fsRef={remote}
           title="SFTP"
-          initialPath=""
+          initialPath={resume?.dock ?? ''}
+          onPathChange={(p) => {
+            if (p) report({ dock: p })
+          }}
           active={false}
           onActivate={() => {}}
           bookmarkScope={hostId}
@@ -105,7 +131,12 @@ export function SessionView({ sessionId, hostId, active, closed, viewMode }: Pro
           </>
         )}
         <div className="term-main">
-          <TerminalView sessionId={sessionId} active={active && viewMode === 'terminal'} closed={closed} onCwd={setCwd} />
+          <TerminalView sessionId={sessionId} active={active && viewMode === 'terminal'} closed={closed} onCwd={(p) => {
+              setCwd(p)
+              report({ term: p })
+            }}
+            startInput={startInput}
+          />
           {dock === 'hidden' && (
             <button className="dock-reveal" onClick={() => updateLayout({ sftpDock: 'right' })} title="Mostra pannello SFTP">
               SFTP ⟨
@@ -121,7 +152,7 @@ export function SessionView({ sessionId, hostId, active, closed, viewMode }: Pro
       </div>
       {filesOpened ? (
         <div className="files-area" hidden={viewMode !== 'files'}>
-          <FilesView sessionId={sessionId} hostId={hostId} active={active && viewMode === 'files'} />
+          <FilesView sessionId={sessionId} hostId={hostId} active={active && viewMode === 'files'} resume={resume} report={report} />
         </div>
       ) : null}
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
@@ -129,11 +160,27 @@ export function SessionView({ sessionId, hostId, active, closed, viewMode }: Pro
   )
 }
 
-function FilesView({ sessionId, hostId, active }: { sessionId: SessionId; hostId: string; active: boolean }): React.JSX.Element {
+function FilesView({
+  sessionId,
+  hostId,
+  active,
+  resume,
+  report
+}: {
+  sessionId: SessionId
+  hostId: string
+  active: boolean
+  resume?: Places
+  report: (p: Partial<Places>) => void
+}): React.JSX.Element {
   const { layout } = useSettings()
   const [activePanel, setActivePanel] = useState<'local' | 'remote'>('remote')
   const [localHome, setLocalHome] = useState<string | null>(null)
-  const [paths, setPaths] = useState({ local: '', remote: '' })
+  const [paths, setPaths] = useState({ local: resume?.local ?? '', remote: resume?.remote ?? '' })
+  useEffect(() => {
+    if (paths.local) report({ local: paths.local })
+    if (paths.remote) report({ remote: paths.remote })
+  }, [paths]) // eslint-disable-line react-hooks/exhaustive-deps
   const [goto, setGoto] = useState<{ local: { path: string; seq: number } | null; remote: { path: string; seq: number } | null }>({
     local: null,
     remote: null

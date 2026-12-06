@@ -7,6 +7,7 @@ import { Client, utils, type AuthenticationType, type ClientChannel, type Connec
 import type { ConnectOptions, PromptAnswer, PromptRequest } from '@shared/ipc'
 import { hostKeyFingerprint, hostKeyType, type KnownHostsStore } from './hostKeys'
 import { parseDisplay, rewriteX11Setup } from './x11'
+import { tmuxCommand } from '@shared/tmux'
 
 /** Ask the user something (UI is decided by the caller). */
 export type Prompter = (req: DistributiveOmit<PromptRequest, 'id'>) => Promise<PromptAnswer>
@@ -132,7 +133,8 @@ export class SshConnection extends EventEmitter<{ close: [reason?: string] }> {
     rows: number,
     onData: (data: string) => void,
     onExit: (code: number | null) => void,
-    x11?: string
+    x11?: string,
+    tmux?: string
   ): Promise<ShellHandle> {
     const notice = (msg: string): void => onData(`\r\n\x1b[33m[X11] ${msg}\x1b[0m\r\n`)
     if (x11) {
@@ -140,14 +142,14 @@ export class SshConnection extends EventEmitter<{ close: [reason?: string] }> {
       const cookie = randomBytes(16).toString('hex')
       this.enableX11(cookie, x11, notice)
       try {
-        return await this.shellChannel(cols, rows, onData, onExit, { single: false, screen, protocol: 'MIT-MAGIC-COOKIE-1', cookie })
+        return await this.shellChannel(cols, rows, onData, onExit, { single: false, screen, protocol: 'MIT-MAGIC-COOKIE-1', cookie }, tmux)
       } catch (e) {
         if (!/x11/i.test((e as Error).message)) throw e
         this.x11 = null
         notice('Il server non permette l\'inoltro X11 (in sshd_config serve "X11Forwarding yes" e sul server il programma xauth).')
       }
     }
-    return this.shellChannel(cols, rows, onData, onExit)
+    return this.shellChannel(cols, rows, onData, onExit, undefined, tmux)
   }
 
   /** Accepts the X connections the server opens back, checks the cookie and joins them to the local X server. */
@@ -201,7 +203,8 @@ export class SshConnection extends EventEmitter<{ close: [reason?: string] }> {
     rows: number,
     onData: (data: string) => void,
     onExit: (code: number | null) => void,
-    x11?: { single: boolean; screen: number; protocol: string; cookie: string }
+    x11?: { single: boolean; screen: number; protocol: string; cookie: string },
+    tmux?: string
   ): Promise<ShellHandle> {
     return new Promise((resolve, reject) => {
       const cb = (err: Error | undefined, stream: ClientChannel): void => {
@@ -227,7 +230,10 @@ export class SshConnection extends EventEmitter<{ close: [reason?: string] }> {
           close: () => stream.close()
         })
       }
-      if (x11) this.client.shell({ term: 'xterm-256color', cols, rows }, { x11 }, cb)
+      const pty = { term: 'xterm-256color', cols, rows }
+      // tmux: a command with a pty instead of the login shell (see shared/tmux.ts)
+      if (tmux) this.client.exec(tmuxCommand(tmux), { pty, ...(x11 ? { x11 } : {}) }, cb)
+      else if (x11) this.client.shell({ term: 'xterm-256color', cols, rows }, { x11 }, cb)
       else this.client.shell({ term: 'xterm-256color', cols, rows }, cb)
     })
   }

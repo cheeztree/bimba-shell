@@ -28,6 +28,7 @@ export function SessionEditor({ initial, defaultFolder, folders, onClose, onSave
   const [secret, setSecret] = useState('')
   const [forget, setForget] = useState(false)
   const [x11, setX11] = useState<string | null>(initial?.x11 ?? null)
+  const [tmux, setTmux] = useState(initial?.tmux === true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const hasSecret = !!initial?.hasSecret && initial.auth.type === authKind
@@ -60,7 +61,7 @@ export function SessionEditor({ initial, defaultFolder, folders, onClose, onSave
     try {
       const { state, id } = await window.workbench.invoke(
         'saved:save',
-        { id: initial?.id, name, folder, host: h, port: p, username: u, auth, keepaliveInterval: initial?.keepaliveInterval, ...(x11 !== null ? { x11: x11.trim() } : {}) },
+        { id: initial?.id, name, folder, host: h, port: p, username: u, auth, keepaliveInterval: initial?.keepaliveInterval, ...(x11 !== null ? { x11: x11.trim() } : {}), ...(tmux ? { tmux: true } : {}) },
         update
       )
       onSaved(state, id, connect)
@@ -167,6 +168,16 @@ export function SessionEditor({ initial, defaultFolder, folders, onClose, onSave
           </label>
         )}
         <X11Field display={x11} onChange={setX11} />
+        <label className="check" title="Serve tmux installato sul server">
+          <input type="checkbox" checked={tmux} onChange={(e) => setTmux(e.target.checked)} />
+          Mantieni la sessione sul server (tmux)
+        </label>
+        {tmux && (
+          <p className="hint tmux-hint">
+            Il terminale gira dentro tmux: chiudendo la scheda o il programma i comandi continuano sul server, e alla
+            riconnessione ritrovi la stessa schermata. Per chiudere davvero la sessione scrivi <code>exit</code>.
+          </p>
+        )}
         {error && <div className="error">{error}</div>}
         <div className="actions">
           <button type="button" onClick={onClose}>
