@@ -1,4 +1,5 @@
 import type { Macro, MacroInput } from './macros'
+import type { Tunnel, TunnelInput, TunnelState } from './tunnels'
 // Typed IPC contract shared by main, preload and renderer.
 // Only channels listed here can cross the context bridge.
 
@@ -138,7 +139,7 @@ export interface LayoutSettings {
   /** Sidebar folders shown collapsed. */
   collapsedFolders: string[]
   /** Sidebar content: saved sessions or macros. */
-  sidebarTab: 'sessions' | 'macros'
+  sidebarTab: 'sessions' | 'macros' | 'tunnels'
   /** Transfer queue panel at the bottom of the window: expanded or just the summary bar. */
   queueOpen: boolean
   queueHeight: number
@@ -404,6 +405,14 @@ export interface InvokeChannels {
   'macro:save': (macro: MacroInput) => { macros: Macro[]; id: string }
   'macro:delete': (id: string) => Macro[]
   'macro:move': (id: string, delta: number) => Macro[]
+  'tunnel:list': () => { tunnels: Tunnel[]; states: TunnelState[] }
+  'tunnel:save': (tunnel: TunnelInput) => { tunnels: Tunnel[]; id: string }
+  'tunnel:delete': (id: string) => Tunnel[]
+  /** Resolves when the tunnel is running; rejects with the reason it could not start. */
+  'tunnel:start': (id: string) => void
+  'tunnel:stop': (id: string) => void
+  /** Start the tunnels marked "start when the app opens" (called once, after the vault prompt). */
+  'tunnel:autostart': () => void
 }
 
 /** Fire-and-forget channels renderer -> main (ipcRenderer.send). */
@@ -424,6 +433,7 @@ export interface EventChannels {
   'queue:removed': { ids: string[] }
   'edit:update': EditedFile
   'edit:removed': { id: string }
+  'tunnel:update': TunnelState
 }
 
 export const INVOKE_CHANNELS = [
@@ -436,10 +446,11 @@ export const INVOKE_CHANNELS = [
   'saved:list', 'saved:save', 'saved:delete', 'saved:move', 'saved:duplicate', 'saved:folder', 'saved:connect',
   'import:scan', 'import:apply',
   'edit:open', 'edit:openLocal', 'edit:list', 'edit:action',
-  'macro:list', 'macro:save', 'macro:delete', 'macro:move'
+  'macro:list', 'macro:save', 'macro:delete', 'macro:move',
+  'tunnel:list', 'tunnel:save', 'tunnel:delete', 'tunnel:start', 'tunnel:stop', 'tunnel:autostart'
 ] as const satisfies readonly (keyof InvokeChannels)[]
 export const SEND_CHANNELS = ['term:write', 'term:resize', 'drag:start'] as const satisfies readonly (keyof SendChannels)[]
-export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'queue:update', 'queue:removed', 'edit:update', 'edit:removed'] as const satisfies readonly (keyof EventChannels)[]
+export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'queue:update', 'queue:removed', 'edit:update', 'edit:removed', 'tunnel:update'] as const satisfies readonly (keyof EventChannels)[]
 
 export interface WorkbenchApi {
   invoke<K extends keyof InvokeChannels>(

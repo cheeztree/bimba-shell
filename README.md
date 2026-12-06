@@ -52,6 +52,16 @@ Una macro è testo modificabile: ogni a capo è Invio, i tasti speciali si scriv
 
 Le macro stanno in `data/macros.json`, **in chiaro** (come in MobaXterm): non registrare password.
 
+## Tunnel SSH
+
+Scheda **Tunnel** nella barra laterale (come MobaSSHTunnel). Ogni tunnel usa una **sessione salvata** come server (host, utente e password del vault) e ha una sua connessione SSH, indipendente dalle tab: si avvia e si ferma con ▶/■, doppio clic o Invio. Tre tipi:
+
+- **Locale (-L)**: una porta di questo PC raggiunge, attraverso il server, un servizio che il server vede (es. `localhost:15432` → `db-interno:5432`).
+- **Remoto (-R)**: una porta sul server raggiunge un servizio di questo PC o della tua rete.
+- **Dinamico (SOCKS)**: un proxy SOCKS 4/4a/5 su questo PC; i programmi configurati per usarlo escono dal server.
+
+Per sicurezza la porta ascolta solo su questo PC (o solo sul localhost del server); **Accetta connessioni da altri computer** la apre alla rete, con un avviso. Se la porta è già occupata il tunnel si ferma subito, senza chiedere la password. Se la connessione cade, il tunnel si riconnette da solo (dopo 2, 5, 10, 30, 60 s) senza fare domande: una chiave host cambiata o una password rifiutata lo fermano con l'errore sulla riga. **Avvia all'apertura del programma** lo avvia dopo la richiesta della master password. Il numero sulla scheda indica i tunnel attivi. I tunnel stanno in `data/tunnels.json` (nessun segreto: la password resta nel vault o, se l'hai digitata, solo in memoria).
+
 ## Editor esterno
 
 F4 (o doppio clic) su un file remoto lo scarica in `data/cache/edit/` e lo apre nell'editor. Ogni salvataggio viene caricato sul server, riscrivendo il file sul posto: restano proprietario, gruppo e permessi. Un salvataggio che non cambia il contenuto non viene caricato. La barra **In modifica**, sopra la coda, elenca i file seguiti con l'ora dell'ultimo caricamento. Da lì puoi riaprire l'editor, caricare subito (per riprovare dopo un errore), mostrare la copia locale o smettere di seguire il file.

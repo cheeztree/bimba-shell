@@ -21,6 +21,8 @@ import { SessionLibrary } from './sessions/SessionLibrary'
 import { scanPutty, scanSshConfig } from './sessions/importers'
 import { EditorService } from './editor/EditorService'
 import { MacroStore } from './sessions/MacroStore'
+import { TunnelService } from './tunnels/TunnelService'
+import { SshConnection, type Prompter } from './ssh/SshConnection'
 
 // Portable: everything (including Chromium's profile) lives in the data folder.
 const paths = resolveDataPaths()
@@ -39,7 +41,8 @@ function emit<K extends keyof EventChannels>(channel: K, payload: EventChannels[
 }
 
 const prompts = new PromptBroker((req) => emit('prompt:request', req))
-const sessions = new SessionManager(emit, new KnownHostsStore(paths.knownHosts), prompts.ask)
+const knownHosts = new KnownHostsStore(paths.knownHosts)
+const sessions = new SessionManager(emit, knownHosts, prompts.ask)
 const settings = new SettingsStore(paths.settings)
 const localFs = new LocalFs()
 const fsFor = (ref: FsRef): FileSystem => (ref.kind === 'local' ? localFs : sessions.remoteFs(ref.sessionId))
@@ -101,6 +104,34 @@ const vault = new Vault(
 const library = new SessionLibrary(paths.sessions, vault)
 const macros = new MacroStore(paths.macros)
 const vaultReady = app.whenReady().then(() => vault.init())
+
+// SSH tunnels: each one has its own connection to a saved session. What the user types when it starts
+// (password / passphrase not in the vault) stays in memory so it can reconnect by itself.
+const tunnelSecrets = new Map<string, { password?: string; passphrase?: string }>()
+const tunnels = new TunnelService({
+  file: paths.tunnels,
+  open: async (t, interactive) => {
+    await vaultReady
+    const { opts } = await library.connectOptions(t.savedId).catch(() => {
+      throw new Error('La sessione salvata usata da questo tunnel non esiste più: modificalo e scegline un’altra')
+    })
+    const secrets = tunnelSecrets.get(t.id) ?? {}
+    tunnelSecrets.set(t.id, secrets)
+    if (opts.auth.type === 'password') opts.auth.password ??= secrets.password
+    if (opts.auth.type === 'key') opts.auth.passphrase ??= secrets.passphrase
+    const prompt: Prompter = interactive
+      ? async (req) => {
+          const a = await prompts.ask(req)
+          if (a?.kind === 'text' && req.kind === 'password') secrets.password = a.value
+          if (a?.kind === 'text' && req.kind === 'passphrase') secrets.passphrase = a.value
+          return a
+        }
+      : async () => null
+    return SshConnection.connect(opts, { knownHosts, prompt })
+  },
+  emit: (s) => emit('tunnel:update', s),
+  forget: (id) => tunnelSecrets.delete(id)
+})
 
 // External editor. Files whose default action is to run them are never handed to the Windows
 // association: a remote "deploy.ps1" must open as text, not execute.
@@ -273,6 +304,17 @@ handle('macro:list', () => macros.list())
 handle('macro:save', (m) => macros.save(m))
 handle('macro:delete', (id) => macros.remove(id))
 handle('macro:move', (id, delta) => macros.move(id, delta))
+handle('tunnel:list', () => tunnels.list())
+handle('tunnel:save', (t) => tunnels.save(t))
+handle('tunnel:delete', (id) => tunnels.remove(id))
+handle('tunnel:start', (id) => tunnels.start(id))
+handle('tunnel:stop', (id) => tunnels.stop(id))
+let autoStarted = false
+handle('tunnel:autostart', async () => {
+  if (autoStarted) return
+  autoStarted = true
+  await tunnels.autoStart()
+})
 handle('edit:action', (id, action) => editor.action(id, action, (p) => shell.showItemInFolder(p)))
 listen('term:write', (id, data) => sessions.write(id, data))
 listen('term:resize', (id, cols, rows) => sessions.resize(id, cols, rows))
@@ -330,6 +372,7 @@ app.on('second-instance', () => {
 app.whenReady().then(createWindow)
 app.on('window-all-closed', () => {
   sessions.disconnectAll()
+  tunnels.stopAll()
   editor.dispose()
   app.quit()
 })

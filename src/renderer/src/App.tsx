@@ -7,6 +7,8 @@ import { EditsBar } from './components/EditsBar'
 import { MacroPanel } from './components/macros/MacroPanel'
 import { RecordBar } from './components/macros/RecordBar'
 import { setActiveSession } from './state/macros'
+import { TunnelPanel } from './components/tunnels/TunnelPanel'
+import { isActive, loadTunnels, useTunnels } from './state/tunnels'
 import { SessionView } from './components/SessionView'
 import { Splitter } from './components/Splitter'
 import { Sidebar } from './components/sessions/Sidebar'
@@ -34,10 +36,16 @@ export function App(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<{ dataDir: string; portable: boolean } | null>(null)
   const { layout } = useSettings()
+  const { states: tunnelStates } = useTunnels()
+  const runningTunnels = Object.values(tunnelStates).filter(isActive).length
 
   useEffect(() => {
     void loadSettings()
-    void loadLibrary().then(unlockAtStartup)
+    loadTunnels()
+    // tunnels marked "start when the app opens" go after the master password prompt, so they can use the vault
+    void loadLibrary()
+      .then(unlockAtStartup)
+      .finally(() => void window.workbench.invoke('tunnel:autostart'))
     void window.workbench.invoke('app:info').then(setInfo)
     return window.workbench.on('ssh:status', ({ sessionId, status }) =>
       setTabs((ts) => ts.map((t) => (t.sessionId === sessionId ? { ...t, status } : t)))
@@ -136,14 +144,25 @@ export function App(): React.JSX.Element {
   const activeTab = tabs.find((t) => t.key === active)
   useEffect(() => setActiveSession(activeTab?.status.state === 'ready' ? (activeTab.sessionId ?? null) : null), [activeTab])
 
+  const sideTab = layout.sidebarTab === 'macros' || layout.sidebarTab === 'tunnels' ? layout.sidebarTab : 'sessions'
   const sideTabs = (
     <div className="segmented sb-tabs" role="tablist" aria-label="Barra laterale">
-      <button role="tab" aria-selected={layout.sidebarTab !== 'macros'} className={layout.sidebarTab !== 'macros' ? 'on' : ''} onClick={() => updateLayout({ sidebarTab: 'sessions' })}>
-        Sessioni
-      </button>
-      <button role="tab" aria-selected={layout.sidebarTab === 'macros'} className={layout.sidebarTab === 'macros' ? 'on' : ''} onClick={() => updateLayout({ sidebarTab: 'macros' })}>
-        Macro
-      </button>
+      {(
+        [
+          ['sessions', 'Sessioni'],
+          ['macros', 'Macro'],
+          ['tunnels', 'Tunnel']
+        ] as const
+      ).map(([id, label]) => (
+        <button key={id} role="tab" aria-selected={sideTab === id} className={sideTab === id ? 'on' : ''} onClick={() => updateLayout({ sidebarTab: id })}>
+          {label}
+          {id === 'tunnels' && runningTunnels > 0 && (
+            <span className="sb-badge" title={`${runningTunnels} tunnel attivi`}>
+              {runningTunnels}
+            </span>
+          )}
+        </button>
+      ))}
     </div>
   )
 
@@ -209,8 +228,10 @@ export function App(): React.JSX.Element {
       <div className="main-row">
         {layout.sidebarVisible && (
           <>
-            {layout.sidebarTab === 'macros' ? (
+            {sideTab === 'macros' ? (
               <MacroPanel header={sideTabs} />
+            ) : sideTab === 'tunnels' ? (
+              <TunnelPanel header={sideTabs} />
             ) : (
               <Sidebar header={sideTabs} onConnect={(id) => void connectSaved(id)} onQuickConnect={() => setShowConnect(true)} />
             )}

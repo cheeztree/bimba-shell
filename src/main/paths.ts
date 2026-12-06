@@ -11,6 +11,7 @@ export interface DataPaths {
   vault: string
   settings: string
   macros: string
+  tunnels: string
   cache: string
 }
 
@@ -53,6 +54,7 @@ export function resolveDataPaths(): DataPaths {
     vault: join(dataDir, 'vault.json'),
     settings: join(dataDir, 'settings.json'),
     macros: join(dataDir, 'macros.json'),
+    tunnels: join(dataDir, 'tunnels.json'),
     cache: join(dataDir, 'cache')
   }
 }

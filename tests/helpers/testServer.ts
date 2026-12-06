@@ -4,7 +4,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
 import { join, posix } from 'node:path'
-import type { AddressInfo } from 'node:net'
+import net, { type AddressInfo } from 'node:net'
 import ssh2, { type Connection, type ParsedKey } from 'ssh2'
 import { attachSftp, type SftpBackendOptions } from './sftpServer.ts'
 
@@ -24,12 +24,16 @@ export interface TestServerOptions {
   sftp?: SftpBackendOptions
   /** Fixed port (default: random free port). */
   port?: number
+  /** Port forwarding (direct-tcpip and tcpip-forward); default on. */
+  forwarding?: boolean
 }
 
 export interface TestServer {
   port: number
   hostKey: string
   close(): Promise<void>
+  /** Drops every client connection (to test reconnection). */
+  dropClients(): void
 }
 
 function safeEq(a: string, b: string): boolean {
@@ -60,7 +64,14 @@ export async function startTestServer(opts: TestServerOptions = {}): Promise<Tes
   const hostKey = opts.hostKey ?? generateHostKey()
   const allowedKey = opts.authorizedKey ? (utils.parseKey(opts.authorizedKey) as ParsedKey) : null
 
+  const clients = new Set<Connection>()
   const server = new Server({ hostKeys: [hostKey] }, (client: Connection) => {
+    clients.add(client)
+    const forwards = new Map<number, net.Server>()
+    client.on('close', () => {
+      clients.delete(client)
+      for (const f of forwards.values()) f.close()
+    })
     client.on('authentication', (ctx) => {
       if (!safeEq(ctx.username, username)) return ctx.reject()
       switch (ctx.method) {
@@ -88,6 +99,46 @@ export async function startTestServer(opts: TestServerOptions = {}): Promise<Tes
     })
 
     client.on('ready', () => {
+      // -L / SOCKS: the client asks to reach host:port from here
+      client.on('tcpip', (accept, reject, info) => {
+        if (opts.forwarding === false) return reject()
+        const sock = net.connect(info.destPort, info.destIP)
+        sock.once('error', () => reject())
+        sock.once('connect', () => {
+          const ch = accept()
+          sock.removeAllListeners('error')
+          sock.on('error', () => ch.destroy())
+          ch.on('error', () => sock.destroy())
+          ch.on('close', () => sock.destroy())
+          sock.on('close', () => ch.destroy())
+          sock.pipe(ch).pipe(sock)
+        })
+      })
+      // -R: listen here and send connections back through the client
+      client.on('request', (accept, reject, name, info) => {
+        if (name === 'cancel-tcpip-forward') {
+          forwards.get(info.bindPort)?.close()
+          forwards.delete(info.bindPort)
+          return accept?.()
+        }
+        if (name !== 'tcpip-forward' || opts.forwarding === false) return reject?.()
+        const srv = net.createServer((sock) => {
+          client.forwardOut(info.bindAddr, port, sock.remoteAddress ?? '127.0.0.1', sock.remotePort ?? 0, (err, ch) => {
+            if (err) return void sock.destroy()
+            sock.on('error', () => ch.destroy())
+            ch.on('close', () => sock.destroy())
+            sock.on('close', () => ch.destroy())
+            sock.pipe(ch).pipe(sock)
+          })
+        })
+        let port = info.bindPort
+        srv.once('error', () => reject?.())
+        srv.listen(info.bindPort, info.bindAddr === 'localhost' ? '127.0.0.1' : info.bindAddr, () => {
+          port = (srv.address() as AddressInfo).port
+          forwards.set(port, srv)
+          accept?.(port)
+        })
+      })
       client.on('session', (accept) => {
         const session = accept()
         let cols = 80
@@ -169,7 +220,14 @@ export async function startTestServer(opts: TestServerOptions = {}): Promise<Tes
   return {
     port,
     hostKey,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve()))
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const c of clients) c.end()
+        server.close(() => resolve())
+      }),
+    dropClients: () => {
+      for (const c of clients) c.end()
+    }
   }
 }
 
