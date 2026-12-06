@@ -782,3 +782,31 @@ button.star-on {
 .terminal-wrap {
   height: 100%;
 }
+
+/* ---- clipboard ---- */
+.fp-row.cut { opacity: 0.5; }
+.fp-notice { color: var(--accent, #4fa3ff); }
+.modal.conflict { width: 480px; }
+.conflict-grid {
+  display: grid; grid-template-columns: 90px 1fr 1fr; gap: 6px 12px; padding: 12px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px; margin: 8px 0 12px;
+}
+.conflict-grid .dim { color: var(--fg-dim); font-size: 12px; }
+.conflict-grid .newer { color: var(--ok); }
+.conflict-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.modal label.check { flex-direction: row; gap: 8px; align-items: center; justify-content: flex-start; }
+.modal label.check input { width: auto; margin: 0; }
+.modal.conflict { overflow-x: hidden; }
+.modal.conflict p b { overflow-wrap: anywhere; }
+
+/* ---- operations toast ---- */
+.ops-toast { position: fixed; right: 12px; bottom: 12px; width: 340px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
+.ops-toast .op { background: var(--bg-2); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; box-shadow: 0 8px 24px rgba(0,0,0,.45); font-size: 12px; }
+.ops-toast .op-head { display: flex; align-items: center; gap: 8px; }
+.ops-toast .op-title { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ops-toast .op-bar { height: 4px; background: var(--bg); border-radius: 2px; margin: 6px 0; overflow: hidden; }
+.ops-toast .op-bar > div { height: 100%; background: var(--accent); transition: width .15s linear; }
+.ops-toast .op-done .op-bar > div { background: var(--ok); }
+.ops-toast .op-error .op-bar > div { background: var(--danger); }
+.ops-toast .op-info { color: var(--fg-dim); }
+.ops-toast .op-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

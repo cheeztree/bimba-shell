@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
 import type { EventChannels, FsRef, InvokeChannels, SendChannels } from '@shared/ipc'
 import { redirectElectronPaths, resolveDataPaths } from './paths'
 import { PromptBroker } from './PromptBroker'
@@ -8,6 +8,9 @@ import { KnownHostsStore } from './ssh/hostKeys'
 import { LocalFs } from './fs/LocalFs'
 import type { FileSystem } from './fs/FileSystem'
 import { SettingsStore } from './SettingsStore'
+import { ClipboardService } from './clipboard/ClipboardService'
+import { addonCandidates, loadNativeClipboard } from './clipboard/nativeClipboard'
+import type { Endpoint } from './transfer/CopyEngine'
 
 // Portable: everything (including Chromium's profile) lives in the data folder.
 const paths = resolveDataPaths()
@@ -26,6 +29,24 @@ const sessions = new SessionManager(emit, new KnownHostsStore(paths.knownHosts),
 const settings = new SettingsStore(paths.settings)
 const localFs = new LocalFs()
 const fsFor = (ref: FsRef): FileSystem => (ref.kind === 'local' ? localFs : sessions.remoteFs(ref.sessionId))
+const endpointFor = (ref: FsRef): Endpoint => {
+  if (ref.kind === 'local') return { fs: localFs, host: 'local' }
+  const conn = sessions.get(ref.sessionId)
+  if (!conn) throw new Error('La sessione è chiusa')
+  return { fs: sessions.remoteFs(ref.sessionId), host: sessions.hostId(ref.sessionId), exec: (cmd) => conn.exec(cmd) }
+}
+const native = loadNativeClipboard(addonCandidates(app.isPackaged ? process.resourcesPath : undefined, app.getAppPath()))
+const clip = new ClipboardService({
+  native,
+  readText: () => clipboard.readText(),
+  writeText: (t) => void clipboard.writeText(t).catch((e) => console.warn('clipboard.writeText:', e)),
+  endpoint: endpointFor,
+  label: (ref) => (ref.kind === 'local' ? 'Questo PC' : sessions.hostId(ref.sessionId)),
+  askConflict: (req) => prompts.ask({ kind: 'conflict', ...req }),
+  emitProgress: (p) => emit('op:progress', p),
+  stagingDir: join(paths.cache, 'clipboard')
+})
+void clip.cleanStaging()
 
 function handle<K extends keyof InvokeChannels>(
   channel: K,
@@ -71,6 +92,12 @@ handle('fs:complete', (ref, partial) => fsFor(ref).complete(partial))
 handle('settings:get', () => settings.get())
 handle('settings:set', (s) => settings.set(s))
 handle('ssh:hostId', (id) => sessions.hostId(id))
+handle('clip:copy', (ref, paths, move) => clip.copy(ref, paths, move))
+handle('clip:paste', (ref, destDir) => clip.paste(ref, destDir))
+handle('clip:prepareExplorer', () => clip.prepareExplorer(false))
+handle('clip:status', () => clip.status())
+handle('clip:writeText', (text) => clip.writeText(text))
+handle('op:cancel', (opId) => clip.cancel(opId))
 listen('term:write', (id, data) => sessions.write(id, data))
 listen('term:resize', (id, cols, rows) => sessions.resize(id, cols, rows))
 
@@ -94,6 +121,8 @@ function createWindow(): void {
     }
   })
   mainWindow.once('ready-to-show', () => mainWindow?.show())
+  // Remote files copied with Ctrl+C: when the user switches to Explorer, have them ready to paste there.
+  mainWindow.on('blur', () => void clip.prepareExplorer(true).catch((e) => console.warn('prepareExplorer:', e)))
   mainWindow.on('closed', () => {
     prompts.cancelAll()
     mainWindow = null

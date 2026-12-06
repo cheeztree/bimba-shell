@@ -1,3 +1,4 @@
+import type { Readable, Writable } from 'node:stream'
 import type { Attributes, FileEntryWithStats, SFTPWrapper, Stats } from 'ssh2'
 import type { DirListing, FileEntry, FileType } from '@shared/ipc'
 import { mapLimit, UnsafeDeleteError, type FileSystem } from './FileSystem'
@@ -165,5 +166,21 @@ export class RemoteFs implements FileSystem {
       .map((e) => e.path)
       .sort()
       .slice(0, 50)
+  }
+
+  async readStream(path: string, start = 0): Promise<Readable> {
+    const s = await this.sftp()
+    return s.createReadStream(path, { start, highWaterMark: 256 * 1024 }) as unknown as Readable
+  }
+
+  async writeStream(path: string, flags: 'w' | 'wx' | 'a'): Promise<Writable> {
+    const s = await this.sftp()
+    return s.createWriteStream(path, { flags, highWaterMark: 256 * 1024 }) as unknown as Writable
+  }
+
+  async setMtime(path: string, mtime: number): Promise<void> {
+    const s = await this.sftp()
+    const t = Math.floor(mtime / 1000)
+    await p<void>((cb) => s.utimes(path, t, t, cb))
   }
 }

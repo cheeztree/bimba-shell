@@ -1,4 +1,5 @@
-import { promises as fs, type Stats } from 'node:fs'
+import { createReadStream, createWriteStream, promises as fs, type Stats } from 'node:fs'
+import type { Readable, Writable } from 'node:stream'
 import { homedir } from 'node:os'
 import type { DirListing, FileEntry, FileType } from '@shared/ipc'
 import { mapLimit, UnsafeDeleteError, type FileSystem } from './FileSystem'
@@ -111,5 +112,18 @@ export class LocalFs implements FileSystem {
       .map((e) => e.path)
       .sort((a, b) => a.localeCompare(b))
       .slice(0, 50)
+  }
+
+  async readStream(path: string, start = 0): Promise<Readable> {
+    return createReadStream(path, { start, highWaterMark: 256 * 1024 })
+  }
+
+  async writeStream(path: string, flags: 'w' | 'wx' | 'a'): Promise<Writable> {
+    return createWriteStream(path, { flags })
+  }
+
+  async setMtime(path: string, mtime: number): Promise<void> {
+    const st = await fs.stat(path)
+    await fs.utimes(path, st.atime, new Date(mtime))
   }
 }

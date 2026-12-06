@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { ConnectOptions, SessionId, SessionStatus, ViewMode } from '@shared/ipc'
 import { ConnectDialog } from './components/ConnectDialog'
 import { PromptHost } from './components/PromptHost'
+import { OperationsToast } from './components/OperationsToast'
 import { SessionView } from './components/SessionView'
 import { loadSettings } from './state/settings'
 
@@ -168,6 +169,7 @@ export function App(): React.JSX.Element {
           onCancel={tabs.length ? () => setShowConnect(false) : undefined}
         />
       )}
+      <OperationsToast />
       <PromptHost />
     </div>
   )

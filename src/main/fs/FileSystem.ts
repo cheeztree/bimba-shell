@@ -1,3 +1,4 @@
+import type { Readable, Writable } from 'node:stream'
 import type { DirListing, FileEntry } from '@shared/ipc'
 
 /** Common operations for local and remote file systems. */
@@ -13,6 +14,12 @@ export interface FileSystem {
   chmod(paths: string[], mode: number, recursive: boolean): Promise<void>
   /** Folder names completing `partial` (for the editable path field). */
   complete(partial: string): Promise<string[]>
+  /** Stream for reading a file (follows links). */
+  readStream(path: string, start?: number): Promise<Readable>
+  /** Stream for writing a file; 'wx' fails if it exists. Resolve the write by waiting for 'close'. */
+  writeStream(path: string, flags: 'w' | 'wx' | 'a'): Promise<Writable>
+  /** Sets the modification time (ms since epoch). */
+  setMtime(path: string, mtime: number): Promise<void>
 }
 
 /** Run `fn` over `items` with at most `limit` in flight. Keeps order of results. */

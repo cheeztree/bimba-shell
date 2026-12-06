@@ -45,6 +45,25 @@ export type PromptRequest =
       instructions: string
       prompts: { prompt: string; echo: boolean }[]
     }
+  | {
+      id: string
+      kind: 'conflict'
+      name: string
+      source: ConflictSide
+      target: ConflictSide
+      /** Where source/target live, for the dialog ('Questo PC', 'user@host'). */
+      sourceLabel: string
+      targetLabel: string
+    }
+
+export interface ConflictSide {
+  path: string
+  size: number
+  mtime: number
+  dir: boolean
+}
+
+export type ConflictChoice = 'overwrite' | 'skip' | 'rename' | 'newer'
 
 /** Answer to a prompt. `null` means the user cancelled. */
 export type PromptAnswer =
@@ -52,6 +71,7 @@ export type PromptAnswer =
   | { kind: 'confirm'; accept: boolean }
   | { kind: 'text'; value: string }
   | { kind: 'responses'; values: string[] }
+  | { kind: 'conflict'; action: ConflictChoice; applyToAll: boolean }
 
 /** Which file system a path belongs to. */
 export type FsRef = { kind: 'local' } | { kind: 'remote'; sessionId: SessionId }
@@ -130,6 +150,41 @@ export const DEFAULT_SETTINGS: Settings = {
   bookmarks: []
 }
 
+/** Result of Ctrl+V. */
+export type PasteOutcome =
+  /** Files were copied/moved. The renderer refreshes the `refresh` folders. */
+  | { kind: 'done'; copied: number; skipped: number; errors: { path: string; message: string }[]; refresh: { ref: FsRef; path: string }[] }
+  | { kind: 'cancelled'; refresh: { ref: FsRef; path: string }[] }
+  /** The clipboard held a path as text: open it. */
+  | { kind: 'navigate'; target: 'local' | 'remote'; path: string }
+  | { kind: 'empty' }
+
+export type OperationState = 'running' | 'done' | 'error' | 'cancelled'
+
+/** Progress of a copy/move/download started from the clipboard (main -> renderer). */
+export interface OperationProgress {
+  opId: string
+  title: string
+  state: OperationState
+  bytesDone: number
+  bytesTotal: number
+  filesDone: number
+  filesTotal: number
+  current?: string
+  /** Bytes per second, smoothed. */
+  speed: number
+  error?: string
+}
+
+export interface ClipboardStatus {
+  /** What a Ctrl+V would paste right now. */
+  source: 'internal' | 'explorer' | 'none'
+  count: number
+  move: boolean
+  /** False if the native clipboard addon could not be loaded or the clipboard can't be opened. */
+  native: boolean
+}
+
 /** Request/response channels (ipcRenderer.invoke / ipcMain.handle). */
 export interface InvokeChannels {
   'ssh:connect': (opts: ConnectOptions) => { sessionId: SessionId }
@@ -149,6 +204,15 @@ export interface InvokeChannels {
   'settings:get': () => Settings
   'settings:set': (settings: Settings) => void
   'ssh:hostId': (sessionId: SessionId) => string
+  /** Ctrl+C / Ctrl+X on files. Local files also go to the Windows clipboard (CF_HDROP). */
+  'clip:copy': (ref: FsRef, paths: string[], move: boolean) => void
+  /** Ctrl+V into a folder. Resolves when the operation is over (progress arrives as op:progress). */
+  'clip:paste': (ref: FsRef, destDir: string) => PasteOutcome
+  /** Remote files copied with Ctrl+C: download to a temp folder and offer them to Explorer. */
+  'clip:prepareExplorer': () => void
+  'clip:status': () => ClipboardStatus
+  'clip:writeText': (text: string) => void
+  'op:cancel': (opId: string) => void
 }
 
 /** Fire-and-forget channels renderer -> main (ipcRenderer.send). */
@@ -163,15 +227,17 @@ export interface EventChannels {
   'term:exit': { sessionId: SessionId; code: number | null }
   'ssh:status': { sessionId: SessionId; status: SessionStatus }
   'prompt:request': PromptRequest
+  'op:progress': OperationProgress
 }
 
 export const INVOKE_CHANNELS = [
   'ssh:connect', 'ssh:disconnect', 'term:open', 'prompt:respond', 'app:info', 'dialog:openFile',
   'fs:list', 'fs:home', 'fs:stat', 'fs:mkdir', 'fs:rename', 'fs:delete', 'fs:chmod', 'fs:complete',
-  'settings:get', 'settings:set', 'ssh:hostId'
+  'settings:get', 'settings:set', 'ssh:hostId',
+  'clip:copy', 'clip:paste', 'clip:prepareExplorer', 'clip:status', 'clip:writeText', 'op:cancel'
 ] as const satisfies readonly (keyof InvokeChannels)[]
 export const SEND_CHANNELS = ['term:write', 'term:resize'] as const satisfies readonly (keyof SendChannels)[]
-export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request'] as const satisfies readonly (keyof EventChannels)[]
+export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'op:progress'] as const satisfies readonly (keyof EventChannels)[]
 
 export interface WorkbenchApi {
   invoke<K extends keyof InvokeChannels>(

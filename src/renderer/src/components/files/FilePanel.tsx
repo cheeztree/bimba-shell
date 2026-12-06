@@ -58,6 +58,10 @@ export interface FilePanelProps {
   onPathChange?: (path: string) => void
   /** Called on keys the panel does not handle (e.g. Tab to switch panels). */
   onUnhandledKey?: (e: React.KeyboardEvent) => boolean
+  /** Ctrl+V found a path of the other kind (local vs remote) on the clipboard. Returns false if nobody can open it. */
+  onOpenPath?: (target: 'local' | 'remote', path: string) => boolean
+  /** Navigate here when `seq` changes (requests from outside, e.g. a pasted path). */
+  gotoRequest?: { path: string; seq: number } | null
 }
 
 type Dialog =
@@ -117,6 +121,11 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
     },
     [path]
   )
+
+  useEffect(() => {
+    if (props.gotoRequest) navigate(props.gotoRequest.path)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.gotoRequest?.seq])
 
   // Follow the terminal's folder.
   useEffect(() => {
@@ -224,7 +233,69 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
     }))
   }
 
-  const copyText = (text: string): void => void navigator.clipboard.writeText(text)
+  const copyText = (text: string): void => void window.workbench.invoke('clip:writeText', text)
+  const [notice, setNotice] = useState<string | null>(null)
+  const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const flash = (msg: string): void => {
+    setNotice(msg)
+    clearTimeout(noticeTimer.current)
+    noticeTimer.current = setTimeout(() => setNotice(null), 2500)
+  }
+  const errMsg = (err: unknown): string => (err as Error).message.replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, '')
+  const [cut, setCut] = useState<{ dir: string; names: Set<string> } | null>(null)
+
+  /** Ctrl+C / Ctrl+X */
+  const clipCopy = (move: boolean, entries = selectedEntries()): void => {
+    if (!entries.length) return
+    const n = entries.length === 1 ? `"${entries[0].name}"` : `${entries.length} elementi`
+    void window.workbench.invoke('clip:copy', fsRef, entries.map((x) => x.path), move).then(
+      () => {
+        setCut(move ? { dir: listing?.path ?? path, names: new Set(entries.map((x) => x.name)) } : null)
+        flash(`${n} ${move ? 'tagliat' : 'copiat'}${entries.length === 1 ? 'o' : 'i'} negli appunti`)
+      },
+      (err) => setOpError(errMsg(err))
+    )
+  }
+
+  /** Remote files -> Explorer: download to a temp folder and offer them as files. */
+  const copyForExplorer = (entries = selectedEntries()): void => {
+    if (!entries.length) return
+    void window.workbench
+      .invoke('clip:copy', fsRef, entries.map((x) => x.path), false)
+      .then(() => window.workbench.invoke('clip:prepareExplorer'))
+      .then(
+        () => flash('Pronti: incolla in Esplora file con Ctrl+V'),
+        (err) => setOpError(errMsg(err))
+      )
+  }
+
+  const pasteHere = async (): Promise<void> => {
+    const dir = listing?.path ?? path
+    setOpError(null)
+    try {
+      const r = await window.workbench.invoke('clip:paste', fsRef, dir === '' && fsRef.kind === 'local' ? '' : dir)
+      if (r.kind === 'empty') flash('Niente da incollare')
+      else if (r.kind === 'navigate') {
+        let to = r.path
+        if (r.target === fsRef.kind) {
+          if (to === '~' || to.startsWith('~/')) to = (await window.workbench.invoke('fs:home', fsRef)) + to.slice(1)
+          navigate(to)
+        } else if (!props.onOpenPath?.(r.target, to)) {
+          setOpError(`Gli appunti contengono un percorso ${r.target === 'local' ? 'locale' : 'remoto'}: ${to}`)
+        }
+      } else {
+        r.refresh.forEach((x) => invalidate(x.ref, x.path))
+        if (r.kind === 'done') {
+          setCut(null)
+          if (r.errors.length) setOpError(`${r.errors.length} non copiati. ${r.errors[0].path}: ${r.errors[0].message}`)
+          else flash(`Incollati: ${r.copied}${r.skipped ? `, saltati: ${r.skipped}` : ''}`)
+        }
+      }
+    } catch (err) {
+      invalidate(fsRef, dir)
+      setOpError(errMsg(err))
+    }
+  }
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
     if (renaming || dialog) return
@@ -252,6 +323,9 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
     else if (ctrl && e.altKey && k.toLowerCase() === 'h') updateLayout({ showHidden: !showHidden })
     else if (ctrl && e.shiftKey && k.toLowerCase() === 'c') copyText(selectedEntries().map((x) => x.name).join('\r\n'))
     else if (ctrl && e.altKey && k.toLowerCase() === 'c') copyText(selectedEntries().map((x) => x.path).join('\r\n'))
+    else if (ctrl && !e.shiftKey && !e.altKey && k.toLowerCase() === 'c') clipCopy(false)
+    else if (ctrl && !e.shiftKey && !e.altKey && k.toLowerCase() === 'x') clipCopy(true)
+    else if (ctrl && !e.shiftKey && !e.altKey && k.toLowerCase() === 'v') void pasteHere()
     else if (ctrl && k.toLowerCase() === 'r') refresh()
     else if (k === 'F5' && !props.onUnhandledKey) refresh()
     else if (k === 'F2') {
@@ -332,6 +406,13 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
     const one = sel.length === 1 ? sel[0] : null
     const items: MenuItem[] = [
       { label: 'Apri', shortcut: 'Invio', disabled: !one || !isDirLike(one), onClick: () => one && open(one) },
+      { separator: true },
+      { label: 'Copia', shortcut: 'Ctrl+C', disabled: !sel.length, onClick: () => clipCopy(false, sel) },
+      { label: 'Taglia', shortcut: 'Ctrl+X', disabled: !sel.length, onClick: () => clipCopy(true, sel) },
+      { label: 'Incolla', shortcut: 'Ctrl+V', onClick: () => void pasteHere() },
+      ...(fsRef.kind === 'remote'
+        ? [{ label: 'Copia per Esplora file', disabled: !sel.length, onClick: () => copyForExplorer(sel) } as MenuItem]
+        : []),
       { separator: true },
       { label: 'Copia nomi come testo', shortcut: 'Ctrl+Shift+C', disabled: !sel.length, onClick: () => copyText(sel.map((x) => x.name).join('\r\n')) },
       { label: 'Copia percorsi completi', shortcut: 'Ctrl+Alt+C', disabled: !sel.length, onClick: () => copyText(sel.map((x) => x.path).join('\r\n')) },
@@ -464,7 +545,7 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
             return (
               <div
                 key={r.name}
-                className={`fp-row ${isSel ? 'sel' : ''} ${isFocus && active ? 'focus' : ''} ${r.hidden ? 'hidden-file' : ''}`}
+                className={`fp-row ${isSel ? 'sel' : ''} ${isFocus && active ? 'focus' : ''} ${r.hidden ? 'hidden-file' : ''} ${cut && cut.dir === shownPath && cut.names.has(r.name) ? 'cut' : ''}`}
                 style={{ transform: `translateY(${v.start}px)`, gridTemplateColumns: grid }}
                 onMouseDown={(e) => onRowMouseDown(e, v.index)}
                 onDoubleClick={() => open(r)}
@@ -492,6 +573,7 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
         {listing ? `${rows.filter((r) => r.name !== '..').length} elementi` : ''}
         {selEntries.length > 0 && ` · ${selEntries.length} selezionati${selSize ? ` (${formatSize(selSize)})` : ''}`}
         {!showHidden && listing && listing.entries.some((x) => x.hidden) && ' · nascosti esclusi'}
+        {notice && <span className="fp-notice"> · {notice}</span>}
       </div>
 
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}

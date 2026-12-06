@@ -13,7 +13,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "dist": "electron-vite build && electron-builder --win portable"
+    "dist": "node scripts/build-native.mjs && electron-vite build && electron-builder --win portable",
+    "build:native": "node scripts/build-native.mjs",
+    "predev": "node scripts/build-native.mjs --if-missing"
   },
   "author": "",
   "license": "UNLICENSED",
@@ -58,6 +60,12 @@
     },
     "portable": {
       "artifactName": "SSHWorkbench-${version}-portable.exe"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "native/wbclip.node",
+        "to": "native/wbclip.node"
+      }
+    ]
   }
 }

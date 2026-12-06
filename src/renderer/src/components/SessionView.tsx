@@ -131,6 +131,11 @@ function FilesView({ sessionId, hostId, active }: { sessionId: SessionId; hostId
   const { layout } = useSettings()
   const [activePanel, setActivePanel] = useState<'local' | 'remote'>('remote')
   const [localHome, setLocalHome] = useState<string | null>(null)
+  const [paths, setPaths] = useState({ local: '', remote: '' })
+  const [goto, setGoto] = useState<{ local: { path: string; seq: number } | null; remote: { path: string; seq: number } | null }>({
+    local: null,
+    remote: null
+  })
   const areaRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -143,7 +148,21 @@ function FilesView({ sessionId, hostId, active }: { sessionId: SessionId; hostId
       setActivePanel((p) => (p === 'local' ? 'remote' : 'local'))
       return true
     }
+    // Ctrl+[ / Ctrl+]: copy the local / remote folder path (also matches the physical keys on non-US layouts)
+    if (e.ctrlKey && !e.shiftKey && (e.key === '[' || e.code === 'BracketLeft' || e.key === ']' || e.code === 'BracketRight')) {
+      const which = e.key === '[' || e.code === 'BracketLeft' ? 'local' : 'remote'
+      void window.workbench.invoke('clip:writeText', paths[which])
+      return true
+    }
     return false
+  }
+  /** A path pasted in one panel that belongs to the other: open it there. */
+  const openPath = (target: 'local' | 'remote', path: string): boolean => {
+    if (target === 'local' && localHome === null) return false
+    setGoto((g) => ({ ...g, [target]: { path, seq: (g[target]?.seq ?? 0) + 1 } }))
+    if (target === 'local' && !commander) updateLayout({ filesLayout: 'commander' })
+    setActivePanel(target)
+    return true
   }
 
   const remotePanel = (
@@ -156,6 +175,9 @@ function FilesView({ sessionId, hostId, active }: { sessionId: SessionId; hostId
       onActivate={() => setActivePanel('remote')}
       bookmarkScope={hostId}
       onUnhandledKey={onKey}
+      onOpenPath={openPath}
+      gotoRequest={goto.remote}
+      onPathChange={(p) => setPaths((x) => ({ ...x, remote: p }))}
     />
   )
   const localPanel =
@@ -171,6 +193,9 @@ function FilesView({ sessionId, hostId, active }: { sessionId: SessionId; hostId
         onActivate={() => setActivePanel('local')}
         bookmarkScope="local"
         onUnhandledKey={onKey}
+        onOpenPath={openPath}
+        gotoRequest={goto.local}
+        onPathChange={(p) => setPaths((x) => ({ ...x, local: p }))}
       />
     )
 
@@ -199,7 +224,7 @@ function FilesView({ sessionId, hostId, active }: { sessionId: SessionId; hostId
           <span className="toggle-track" />
           File nascosti <small>Ctrl+Alt+H</small>
         </label>
-        <span className="hint">F2 rinomina · F7 nuova cartella · F8 elimina · Alt+Invio proprietà · Tab cambia pannello</span>
+        <span className="hint">F2 rinomina · F7 nuova cartella · F8 elimina · Ctrl+C/X/V appunti · Tab cambia pannello</span>
       </div>
       <div ref={areaRef} className="files-panels">
         {commander ? (

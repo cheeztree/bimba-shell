@@ -2,6 +2,8 @@
 // Supports password, public key and keyboard-interactive (password + OTP) auth,
 // a toy shell that echoes lines, and a few exec commands.
 import { timingSafeEqual } from 'node:crypto'
+import { promises as fsp } from 'node:fs'
+import { join, posix } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import ssh2, { type Connection, type ParsedKey } from 'ssh2'
 import { attachSftp, type SftpBackendOptions } from './sftpServer.ts'
@@ -36,8 +38,20 @@ function safeEq(a: string, b: string): boolean {
   return ab.length === bb.length && timingSafeEqual(ab, bb)
 }
 
+/**
+ * ed25519 key pair that ssh2 can parse back. ssh2's generator occasionally (~0.5%) emits a private key its own
+ * parser rejects as "Malformed OpenSSH private key", which made tests flaky: regenerate until it round-trips.
+ */
+export function generateKeyPair(opts?: { passphrase: string; cipher: string; rounds: number }): { private: string; public: string } {
+  for (let i = 0; i < 20; i++) {
+    const pair = opts ? utils.generateKeyPairSync('ed25519', opts) : utils.generateKeyPairSync('ed25519')
+    if (!(utils.parseKey(pair.private, opts?.passphrase) instanceof Error)) return pair
+  }
+  throw new Error('could not generate a parsable ed25519 key')
+}
+
 export function generateHostKey(): string {
-  return utils.generateKeyPairSync('ed25519').private
+  return generateKeyPair().private
 }
 
 export async function startTestServer(opts: TestServerOptions = {}): Promise<TestServer> {
@@ -126,15 +140,19 @@ export async function startTestServer(opts: TestServerOptions = {}): Promise<Tes
         })
         session.on('exec', (acceptExec, _reject, info) => {
           const stream = acceptExec()
-          const m = /^echo (.*)$/.exec(info.command)
-          if (m) {
-            stream.write(m[1] + '\n')
-            stream.exit(0)
-          } else {
-            stream.stderr.write(`unknown command: ${info.command}\n`)
-            stream.exit(127)
-          }
-          stream.end()
+          void runExec(info.command, opts.sftp?.root).then(
+            ({ out, err, code }) => {
+              if (out) stream.write(out)
+              if (err) stream.stderr.write(err)
+              stream.exit(code)
+              stream.end()
+            },
+            (e) => {
+              stream.stderr.write(String((e as Error).message) + NL)
+              stream.exit(1)
+              stream.end()
+            }
+          )
         })
       })
     })
@@ -153,4 +171,80 @@ export async function startTestServer(opts: TestServerOptions = {}): Promise<Tes
     hostKey,
     close: () => new Promise<void>((resolve) => server.close(() => resolve()))
   }
+}
+
+const NL = '\n'
+
+/** Splits a command line written with POSIX single quotes into words; '&&' becomes its own token. */
+export function shellWords(cmd: string): string[] {
+  const out: string[] = []
+  let cur: string | null = null
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i]
+    if (c === "'") {
+      const end = cmd.indexOf("'", i + 1)
+      if (end < 0) throw new Error('unterminated quote')
+      cur = (cur ?? '') + cmd.slice(i + 1, end)
+      i = end
+    } else if (c === '\\') {
+      cur = (cur ?? '') + cmd[++i]
+    } else if (c === ' ' || c === '\t') {
+      if (cur !== null) out.push(cur)
+      cur = null
+    } else if (c === '&' && cmd[i + 1] === '&' && cur === null) {
+      out.push('&&')
+      i++
+    } else cur = (cur ?? '') + c
+  }
+  if (cur !== null) out.push(cur)
+  return out
+}
+
+/** Toy exec: echo, plus cp -a / mv [-f] / rm -rf on the SFTP root (for same-server copy tests). */
+async function runExec(command: string, root: string | undefined): Promise<{ out: string; err: string; code: number }> {
+  const echo = /^echo (.*)$/.exec(command)
+  if (echo) return { out: echo[1] + NL, err: '', code: 0 }
+  if (!root) return { out: '', err: `unknown command: ${command}${NL}`, code: 127 }
+  const local = (p: string): string => {
+    if (!p.startsWith('/')) throw new Error(`relative path: ${p}`)
+    return join(root, ...posix.normalize(p).split('/').filter(Boolean))
+  }
+  const isDirAt = (p: string): Promise<boolean> => fsp.stat(p).then((s) => s.isDirectory(), () => false)
+  const cmds: string[][] = [[]]
+  for (const w of shellWords(command)) {
+    if (w === '&&') cmds.push([])
+    else cmds[cmds.length - 1].push(w)
+  }
+  for (const argv of cmds) {
+    const [name, ...rest] = argv
+    const dd = rest.indexOf('--')
+    if (dd < 0) return { out: '', err: `test server requires --${NL}`, code: 2 }
+    const flags = rest.slice(0, dd).join(' ')
+    const args = rest.slice(dd + 1)
+    try {
+      if (name === 'cp' && flags === '-a' && args.length === 2) {
+        const [src, dst] = args
+        if (src.endsWith('/.')) {
+          await fsp.cp(local(src.slice(0, -2)), local(dst), { recursive: true, force: true, preserveTimestamps: true })
+        } else {
+          const into = (await isDirAt(local(dst))) && (await isDirAt(local(src)))
+          await fsp.cp(local(src), into ? join(local(dst), posix.basename(src)) : local(dst), { recursive: true, force: true, preserveTimestamps: true })
+        }
+      } else if (name === 'mv' && args.length === 2 && (flags === '' || flags === '-f')) {
+        const [src, dst] = args
+        const into = await isDirAt(local(dst))
+        await fsp.rename(local(src), into ? join(local(dst), posix.basename(src)) : local(dst))
+      } else if (name === 'rm' && flags === '-rf' && args.length >= 1) {
+        for (const a of args) {
+          if (posix.normalize(a) === '/') return { out: '', err: `refusing /${NL}`, code: 1 }
+          await fsp.rm(local(a), { recursive: true, force: true })
+        }
+      } else {
+        return { out: '', err: `unknown command: ${command}${NL}`, code: 127 }
+      }
+    } catch (e) {
+      return { out: '', err: `${name}: ${(e as Error).message}${NL}`, code: 1 }
+    }
+  }
+  return { out: '', err: '', code: 0 }
 }

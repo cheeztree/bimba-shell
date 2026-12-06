@@ -2,11 +2,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { utils } from 'ssh2'
 import type { ConnectOptions, PromptAnswer, PromptRequest } from '@shared/ipc'
 import { KnownHostsStore, hostId } from '../src/main/ssh/hostKeys'
 import { AuthCancelledError, HostKeyRejectedError, SshConnection, type Prompter } from '../src/main/ssh/SshConnection'
-import { startTestServer, type TestServer } from './helpers/testServer'
+import { generateKeyPair, startTestServer, type TestServer } from './helpers/testServer'
 
 type Req = PromptRequest extends infer T ? (T extends unknown ? Omit<T, 'id'> : never) : never
 
@@ -150,7 +149,7 @@ describe('authentication', () => {
   })
 
   it('private key with passphrase: prompts for passphrase, retries on wrong one', async () => {
-    const pair = utils.generateKeyPairSync('ed25519', { passphrase: 'pàss phrase', cipher: 'aes256-ctr', rounds: 4 })
+    const pair = generateKeyPair({ passphrase: 'pàss phrase', cipher: 'aes256-ctr', rounds: 4 })
     const keyPath = join(dir, 'id ed25519 àè')
     writeFileSync(keyPath, pair.private)
     const s = await server({ authorizedKey: pair.public })
@@ -166,7 +165,7 @@ describe('authentication', () => {
   })
 
   it('unencrypted private key connects without prompts', async () => {
-    const pair = utils.generateKeyPairSync('ed25519')
+    const pair = generateKeyPair()
     const keyPath = join(dir, 'id_plain')
     writeFileSync(keyPath, pair.private)
     const s = await server({ authorizedKey: pair.public })
