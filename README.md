@@ -15,7 +15,27 @@ npm run dist        # .exe portable in release/ (compila anche l'addon)
 ```
 
 `npm run dev` compila l'addon se manca. Senza addon l'app funziona lo stesso, ma Ctrl+C/Ctrl+V restano interni all'app
-(niente scambio di file con Esplora file).
+(niente scambio di file con Esplora file) e "Ricorda su questo PC" usa safeStorage di Electron invece di DPAPI diretto.
+
+`npm run dist` produce `release\SSHWorkbench-<versione>-portable.exe`: un solo file da copiare dove vuoi (anche su
+chiavetta). Al primo avvio crea `data\` accanto all'exe. L'exe portable si scompatta in una cartella temporanea a ogni
+avvio, quindi parte in qualche secondo; `release\win-unpacked\` è la stessa app già scompattata (avvio immediato,
+copia l'intera cartella).
+
+## Scorciatoie del file manager
+
+| Tasto | Azione |
+| --- | --- |
+| F5 / F6 | Commander: copia / sposta la selezione nella cartella dell'altro pannello (con conferma della destinazione). Altrove F5 aggiorna |
+| Tab | Commander: cambia pannello |
+| F2, F7, F8 o Canc | Rinomina, nuova cartella, elimina (mai ricorsivo su `/`) |
+| Ctrl+C / Ctrl+X / Ctrl+V | Appunti di file (vedi sotto) |
+| Ctrl+R | Aggiorna |
+| Backspace, Alt+↑ / Alt+← / Alt+→ | Cartella superiore / indietro / avanti |
+| Ctrl+A, Ins o Spazio, Shift/Ctrl+clic | Selezione |
+| Ctrl+Alt+H | File nascosti |
+| Ctrl+T / Ctrl+W / Ctrl+Tab | Nuova connessione rapida / chiudi tab / tab successiva |
+| Ctrl+Shift+E / Ctrl+Shift+B | Terminale ↔ file manager / barra sessioni |
 
 Server SSH+SFTP di prova per test manuali: `node scripts/test-sshd.mts 2222` (utente `tester`, password `secret`; nella shell `cd <cartella>` aggiorna il pannello SFTP via OSC 7; `~/cinquantamila` contiene 50.000 file).
 
@@ -36,7 +56,9 @@ Server SSH+SFTP di prova per test manuali: `node scripts/test-sshd.mts 2222` (ut
   già inserite (tenute solo in memoria). Con l'autenticazione a due fattori si usano canali extra sulla connessione principale.
 - Per voce: pausa, riprendi, annulla, riprova, sposta su/giù. Una pausa o una caduta di rete riprende dal punto
   in cui si era fermata (file temporaneo `.wbpart`, rinominato solo a trasferimento completo). Gli errori di rete
-  vengono ritentati in automatico (3 volte, dopo 2 s, 5 s e 15 s).
+  vengono ritentati in automatico (3 volte, dopo 2 s, 5 s e 15 s; "Tentativi" nella coda). "Nome temporaneo" (attivo
+  di serie) si può spegnere per i server che non permettono di rinominare: allora si scrive direttamente sul nome
+  finale, senza ripresa, e un file interrotto viene eliminato.
 - Trascina file tra i pannelli (anche tra due server) o da/verso Esplora file. Rilascia su una cartella per copiare
   lì dentro, altrove nel pannello per la cartella aperta. Tieni premuto Shift al rilascio per spostare.
   I file remoti non si possono trascinare direttamente in Esplora: usa Ctrl+C e poi Ctrl+V in Esplora.

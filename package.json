@@ -3,9 +3,6 @@
   "version": "0.1.0",
   "description": "SSH client with tabbed terminal and SFTP file manager",
   "main": "./out/main/index.js",
-  "directories": {
-    "doc": "docs"
-  },
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",

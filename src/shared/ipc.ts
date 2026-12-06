@@ -145,6 +145,8 @@ export interface TransferSettings {
   maxParallel: number
   /** Automatic retries after a network error (0 = off). */
   autoRetry: number
+  /** Transfer to "<name>.wbpart" and rename at the end (WinSCP: "transfer to temporary filename"). */
+  tempName: boolean
 }
 
 export interface Settings {
@@ -169,7 +171,7 @@ export const DEFAULT_SETTINGS: Settings = {
     queueHeight: 220
   },
   bookmarks: [],
-  transfers: { maxParallel: 2, autoRetry: 3 }
+  transfers: { maxParallel: 2, autoRetry: 3, tempName: true }
 }
 
 /** Result of Ctrl+V. */

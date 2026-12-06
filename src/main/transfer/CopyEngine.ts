@@ -66,6 +66,11 @@ export interface CopyHooks {
   signal?: AbortSignal
   /** Enables resuming: partial files are kept on errors/pause and continued next time. */
   resume?: ResumeState
+  /**
+   * Write to `<name>.wbpart` and rename when complete (default). false = write straight to the final
+   * name (for servers/apps that dislike renames); no resume, and an interrupted file is deleted.
+   */
+  tempName?: boolean
 }
 
 export interface CopyResult {
@@ -433,11 +438,14 @@ export async function copyItems(req: CopyRequest, hooks: CopyHooks): Promise<Cop
     progress.current = f.src.name
     emit()
     try {
-      rs.partials.add(dst + PART_SUFFIX)
-      await copyFile(source.fs, f.src, target.fs, dst, hooks.signal, !!hooks.resume, (n) => {
+      const tempName = hooks.tempName !== false
+      if (tempName) rs.partials.add(dst + PART_SUFFIX)
+      const onBytes = (n: number): void => {
         progress.bytesDone += n
         emit()
-      })
+      }
+      if (tempName) await copyFile(source.fs, f.src, target.fs, dst, hooks.signal, !!hooks.resume, onBytes)
+      else await copyFileDirect(source.fs, f.src, target.fs, dst, hooks.signal, onBytes)
       rs.partials.delete(dst + PART_SUFFIX)
       rs.done.add(f.src.path)
       progress.filesDone++
@@ -510,7 +518,39 @@ async function copyFile(
   }
   if (await statOrNull(to, dst)) await to.delete([dst])
   await to.rename(tmp, dst)
+  await finishFile(src, to, dst)
+}
+
+async function finishFile(src: FileEntry, to: FileSystem, dst: string): Promise<void> {
   await to.setMtime(dst, src.mtime).catch(() => undefined)
   if (src.mode !== undefined && to.separator === '/') await to.chmod([dst], src.mode & 0o7777, false).catch(() => undefined)
+}
+
+/** Without a temporary name: stream straight into `dst`; an interrupted copy is removed. */
+async function copyFileDirect(
+  from: FileSystem,
+  src: FileEntry,
+  to: FileSystem,
+  dst: string,
+  signal: AbortSignal | undefined,
+  onBytes: (n: number) => void
+): Promise<void> {
+  let read: Readable | undefined
+  let write: Writable | undefined
+  try {
+    read = await from.readStream(src.path, 0)
+    write = await to.writeStream(dst, 'w')
+    const closed = once(write, 'close').catch(() => undefined)
+    read.on('data', (chunk: Buffer) => onBytes(chunk.length))
+    await pipeline(read, write, { signal })
+    await closed
+  } catch (e) {
+    read?.destroy()
+    write?.destroy()
+    await to.delete([dst]).catch(() => undefined)
+    if (signal?.aborted) throw new CopyCancelledError()
+    throw e
+  }
+  await finishFile(src, to, dst)
 }
 

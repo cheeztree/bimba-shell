@@ -68,10 +68,13 @@ export interface FilePanelProps {
   onOpenPath?: (target: 'local' | 'remote', path: string) => boolean
   /** Navigate here when `seq` changes (requests from outside, e.g. a pasted path). */
   gotoRequest?: { path: string; seq: number } | null
+  /** Commander: the other panel, target of F5 (copy) / F6 (move). Without it F5 refreshes. */
+  otherPanel?: { fsRef: FsRef; path: string; title: string }
 }
 
 type Dialog =
   | { kind: 'delete'; entries: FileEntry[] }
+  | { kind: 'transfer'; entries: FileEntry[]; move: boolean }
   | { kind: 'mkdir' }
   | { kind: 'props'; entries: FileEntry[] }
   | null
@@ -329,7 +332,10 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
     else if (ctrl && !e.shiftKey && !e.altKey && k.toLowerCase() === 'x') clipCopy(true)
     else if (ctrl && !e.shiftKey && !e.altKey && k.toLowerCase() === 'v') void pasteHere()
     else if (ctrl && k.toLowerCase() === 'r') refresh()
-    else if (k === 'F5' && !props.onUnhandledKey) refresh()
+    else if ((k === 'F5' || k === 'F6') && props.otherPanel && !ctrl && !e.altKey) {
+      const sel = selectedEntries()
+      if (sel.length) setDialog({ kind: 'transfer', entries: sel, move: k === 'F6' || e.shiftKey })
+    } else if (k === 'F5') refresh()
     else if (k === 'F2') {
       const r = rows[focusIndex]
       if (r && r.name !== '..') setRenaming(r.name)
@@ -507,6 +513,13 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
       { label: 'Incolla', shortcut: 'Ctrl+V', onClick: () => void pasteHere() },
       ...(fsRef.kind === 'remote'
         ? [{ label: 'Copia per Esplora file', disabled: !sel.length, onClick: () => copyForExplorer(sel) } as MenuItem]
+        : []),
+      ...(props.otherPanel
+        ? ([
+            { separator: true },
+            { label: `Copia in ${props.otherPanel.title}…`, shortcut: 'F5', disabled: !sel.length, onClick: () => setDialog({ kind: 'transfer', entries: sel, move: false }) },
+            { label: `Sposta in ${props.otherPanel.title}…`, shortcut: 'F6', disabled: !sel.length, onClick: () => setDialog({ kind: 'transfer', entries: sel, move: true }) }
+          ] as MenuItem[])
         : []),
       { separator: true },
       { label: 'Copia nomi come testo', shortcut: 'Ctrl+Shift+C', disabled: !sel.length, onClick: () => copyText(sel.map((x) => x.name).join('\r\n')) },
@@ -702,6 +715,30 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
             setDialog(null)
             setSelected(new Set())
             void run(() => window.workbench.invoke('fs:delete', fsRef, paths))
+          }}
+        />
+      )}
+      {dialog?.kind === 'transfer' && props.otherPanel && (
+        <TextPromptDialog
+          title={`${dialog.move ? 'Sposta' : 'Copia'} ${dialog.entries.length === 1 ? `"${dialog.entries[0].name}"` : `${dialog.entries.length} elementi`} in ${props.otherPanel.title}`}
+          label="Nella cartella"
+          initial={props.otherPanel.path}
+          validate={(v) => (v.trim() ? null : 'Scegli una cartella di destinazione')}
+          onCancel={() => setDialog(null)}
+          onSubmit={(destDir) => {
+            const { entries, move } = dialog
+            const target = props.otherPanel!.fsRef
+            setDialog(null)
+            setOpError(null)
+            void window.workbench
+              .invoke('queue:add', { source: fsRef, paths: entries.map((x) => x.path), target, destDir, move })
+              .then(
+                () => {
+                  if (move) setSelected(new Set())
+                  flash(`${move ? 'Spostamento' : 'Copia'} aggiunto alla coda trasferimenti`)
+                },
+                (err) => setOpError(errMsg(err))
+              )
           }}
         />
       )}

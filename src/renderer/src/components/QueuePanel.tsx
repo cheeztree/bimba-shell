@@ -81,6 +81,30 @@ export function QueuePanel(): React.JSX.Element | null {
                   ))}
                 </select>
               </label>
+              <label className="queue-parallel" title="Tentativi automatici dopo un errore di rete">
+                Tentativi
+                <select
+                  value={settings.transfers.autoRetry}
+                  onChange={(e) => updateSettings((s) => ({ ...s, transfers: { ...s.transfers, autoRetry: Number(e.target.value) } }))}
+                >
+                  {[0, 1, 3, 5, 10].map((n) => (
+                    <option key={n} value={n}>
+                      {n === 0 ? 'no' : n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label
+                className="queue-parallel"
+                title="Scrive in &quot;nome.wbpart&quot; e rinomina a trasferimento completo: nessun file a metà col nome vero, e si può riprendere. Disattiva per server che non permettono di rinominare."
+              >
+                <input
+                  type="checkbox"
+                  checked={settings.transfers.tempName}
+                  onChange={(e) => updateSettings((s) => ({ ...s, transfers: { ...s.transfers, tempName: e.target.checked } }))}
+                />
+                Nome temporaneo
+              </label>
               <button disabled={!active.length} onClick={() => void window.workbench.invoke('queue:pauseAll', !allPaused)}>
                 {allPaused ? 'Riprendi tutto' : 'Pausa tutto'}
               </button>

@@ -124,6 +124,23 @@ describe('local -> remote (upload)', () => {
     expect(existsSync(join(local, 'progetto àè'))).toBe(true) // copy keeps the source
   })
 
+  it('without a temporary name writes straight to the final name (overwrite included)', async () => {
+    tree(local, SAMPLE)
+    writeFileSync(ra('/home/tester/dest/singolo file.bin'), 'vecchio')
+    const renamed: string[] = []
+    const fs = A.fs
+    const spy: Endpoint = { ...A, fs: Object.assign(Object.create(Object.getPrototypeOf(fs)), fs, { rename: async (a: string, b: string) => { renamed.push(a); return fs.rename(a, b) } }) }
+    const r = await copyItems(
+      { source: L, paths: [join(local, 'singolo file.bin')], target: spy, destDir: '/home/tester/dest', move: false },
+      { ...answers({ action: 'overwrite', applyToAll: false }), tempName: false }
+    )
+    expect(r).toMatchObject({ copied: 1, errors: [] })
+    expect(renamed).toEqual([])
+    expect(read(ra('/home/tester/dest/singolo file.bin'))).toHaveLength(300_000)
+    expect(statSync(ra('/home/tester/dest/singolo file.bin')).mtimeMs).toBe(T_OLD.getTime())
+    expect(noParts(rootA)).toBe(true)
+  })
+
   it('reports progress with the total size computed first', async () => {
     tree(local, SAMPLE)
     const seen: { bytesDone: number; bytesTotal: number; filesTotal: number }[] = []

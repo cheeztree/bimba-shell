@@ -165,12 +165,15 @@ function FilesView({ sessionId, hostId, active }: { sessionId: SessionId; hostId
     return true
   }
 
+  // Keys keep React from reusing the local panel as the remote one when the layout changes
+  // (same slot, same component); initialPath resumes from the folder each panel was showing.
   const remotePanel = (
     <FilePanel
+      key="remote"
       fsRef={{ kind: 'remote', sessionId }}
       title="Remoto"
       subtitle={hostId}
-      initialPath=""
+      initialPath={paths.remote}
       active={active && (!commander || activePanel === 'remote')}
       onActivate={() => setActivePanel('remote')}
       bookmarkScope={hostId}
@@ -178,6 +181,7 @@ function FilesView({ sessionId, hostId, active }: { sessionId: SessionId; hostId
       onOpenPath={openPath}
       gotoRequest={goto.remote}
       onPathChange={(p) => setPaths((x) => ({ ...x, remote: p }))}
+      otherPanel={commander && localHome !== null ? { fsRef: { kind: 'local' }, path: paths.local, title: 'Locale' } : undefined}
     />
   )
   const localPanel =
@@ -185,10 +189,11 @@ function FilesView({ sessionId, hostId, active }: { sessionId: SessionId; hostId
       <div className="file-panel" />
     ) : (
       <FilePanel
+        key="local"
         fsRef={{ kind: 'local' }}
         title="Locale"
         subtitle="Questo PC"
-        initialPath={localHome}
+        initialPath={paths.local || localHome}
         active={active && activePanel === 'local'}
         onActivate={() => setActivePanel('local')}
         bookmarkScope="local"
@@ -196,6 +201,7 @@ function FilesView({ sessionId, hostId, active }: { sessionId: SessionId; hostId
         onOpenPath={openPath}
         gotoRequest={goto.local}
         onPathChange={(p) => setPaths((x) => ({ ...x, local: p }))}
+        otherPanel={commander ? { fsRef: { kind: 'remote', sessionId }, path: paths.remote, title: 'Remoto' } : undefined}
       />
     )
 
@@ -224,7 +230,9 @@ function FilesView({ sessionId, hostId, active }: { sessionId: SessionId; hostId
           <span className="toggle-track" />
           File nascosti <small>Ctrl+Alt+H</small>
         </label>
-        <span className="hint">F2 rinomina · F7 nuova cartella · F8 elimina · Ctrl+C/X/V appunti · Tab cambia pannello</span>
+        <span className="hint">
+          {commander ? 'F5 copia · F6 sposta · ' : ''}F2 rinomina · F7 nuova cartella · F8 elimina · Ctrl+C/X/V appunti{commander ? ' · Tab cambia pannello' : ''}
+        </span>
       </div>
       <div ref={areaRef} className="files-panels">
         {commander ? (
