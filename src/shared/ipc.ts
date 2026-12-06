@@ -1,3 +1,4 @@
+import type { RestoreState } from './restore'
 import type { Macro, MacroInput } from './macros'
 import type { Tunnel, TunnelInput, TunnelState } from './tunnels'
 import type { SearchQuery, SearchUpdate } from './search'
@@ -354,6 +355,9 @@ export interface InvokeChannels {
   'ssh:disconnect': (sessionId: SessionId) => void
   'term:open': (sessionId: SessionId, cols: number, rows: number) => void
   'prompt:respond': (id: string, answer: PromptAnswer) => void
+  /** Tabs open when the app was last closed (no secrets). */
+  'restore:get': () => RestoreState
+  'restore:set': (state: RestoreState) => void
   'app:info': () => { dataDir: string; portable: boolean; version: string }
   'dialog:openFile': (title: string) => string | null
   'fs:list': (ref: FsRef, path: string) => DirListing
@@ -470,7 +474,8 @@ export const INVOKE_CHANNELS = [
   'macro:list', 'macro:save', 'macro:delete', 'macro:move',
   'tunnel:list', 'tunnel:save', 'tunnel:delete', 'tunnel:start', 'tunnel:stop', 'tunnel:autostart',
   'search:start', 'search:cancel',
-  'sync:compare', 'sync:execute', 'sync:watchStart', 'sync:watchStop', 'sync:watchList'
+  'sync:compare', 'sync:execute', 'sync:watchStart', 'sync:watchStop', 'sync:watchList',
+  'restore:get', 'restore:set'
 ] as const satisfies readonly (keyof InvokeChannels)[]
 export const SEND_CHANNELS = ['term:write', 'term:resize', 'drag:start'] as const satisfies readonly (keyof SendChannels)[]
 export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'queue:update', 'queue:removed', 'edit:update', 'edit:removed', 'tunnel:update', 'search:update', 'sync:watch'] as const satisfies readonly (keyof EventChannels)[]

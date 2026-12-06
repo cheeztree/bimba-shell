@@ -12,6 +12,8 @@ export interface DataPaths {
   settings: string
   macros: string
   tunnels: string
+  /** Tabs open at the last close, for "riprendi la sessione precedente". */
+  lastSession: string
   cache: string
 }
 
@@ -55,6 +57,7 @@ export function resolveDataPaths(): DataPaths {
     settings: join(dataDir, 'settings.json'),
     macros: join(dataDir, 'macros.json'),
     tunnels: join(dataDir, 'tunnels.json'),
+    lastSession: join(dataDir, 'last-session.json'),
     cache: join(dataDir, 'cache')
   }
 }

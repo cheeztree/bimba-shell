@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { stripSecrets, type RestoreState, type RestoreTab } from "@shared/restore";
+import { RestoreDialog } from "./components/RestoreDialog";
 import type {
   ConnectOptions,
   SessionId,
@@ -36,6 +38,8 @@ interface Tab {
   viewMode: ViewMode;
   /** Saved session this tab was opened from (for "Riprova"). */
   savedId?: string;
+  /** Quick connection without secrets (for "Riprova" and the next start). */
+  quick?: ConnectOptions;
 }
 
 export function App(): React.JSX.Element {
@@ -72,7 +76,10 @@ export function App(): React.JSX.Element {
     // tunnels marked "start when the app opens" go after the master password prompt, so they can use the vault
     void loadLibrary()
       .then(unlockAtStartup)
-      .finally(() => void window.workbench.invoke("tunnel:autostart"));
+      .finally(() => {
+        void window.workbench.invoke("tunnel:autostart");
+        void offerRestore();
+      });
     void window.workbench.invoke("app:info").then(setInfo);
     return window.workbench.on("ssh:status", ({ sessionId, status }) =>
       setTabs((ts) =>
@@ -101,6 +108,7 @@ export function App(): React.JSX.Element {
           title: `${opts.username}@${opts.host}`,
           status: { state: "ready" },
           viewMode: "terminal",
+          quick: stripSecrets(opts) ?? undefined,
         },
       ]);
       setActive(key);
@@ -116,6 +124,7 @@ export function App(): React.JSX.Element {
   const connectSaved = async (
     savedId: string,
     reuseKey?: string,
+    restoring?: { viewMode: ViewMode },
   ): Promise<void> => {
     const s = getLibrary().saved.sessions.find((x) => x.id === savedId);
     if (!s) return;
@@ -124,14 +133,15 @@ export function App(): React.JSX.Element {
       key,
       title: s.name,
       status: { state: "connecting" },
-      viewMode: "terminal",
+      viewMode: restoring?.viewMode ?? "terminal",
       savedId,
     };
     setTabs((ts) =>
       reuseKey ? ts.map((t) => (t.key === key ? base : t)) : [...ts, base],
     );
-    setActive(key);
-    if (s.hasSecret && getLibrary().vault.state === "locked") {
+    if (!restoring) setActive(key);
+    // when resuming, the master password was already asked at startup: no second request per tab
+    if (!restoring && s.hasSecret && getLibrary().vault.state === "locked") {
       await askUnlock(
         `"${s.name}" ha una password salvata: sblocca per usarla, oppure continua e la inserirai a mano.`,
       );
@@ -147,6 +157,89 @@ export function App(): React.JSX.Element {
       patchTab(key, { status: { state: "error", message: cleanIpcError(e) } });
     }
   };
+
+  /** Quick connection reopened (previous session or "Riprova"): the password is asked again. */
+  const connectQuick = async (key: string, opts: ConnectOptions): Promise<void> => {
+    patchTab(key, { status: { state: "connecting" }, sessionId: undefined, hostId: undefined });
+    try {
+      const { sessionId } = await window.workbench.invoke("ssh:connect", opts);
+      const hostId = await window.workbench.invoke("ssh:hostId", sessionId);
+      patchTab(key, { sessionId, hostId, status: { state: "ready" } });
+    } catch (e) {
+      patchTab(key, { status: { state: "error", message: cleanIpcError(e) } });
+    }
+  };
+
+  // ---- previous session: offered at startup, then kept up to date while tabs change ----
+  const [restoreOffer, setRestoreOffer] = useState<RestoreState | null>(null);
+  /** Nothing is written until the user has answered (or there was nothing to offer). */
+  const restoreDecided = useRef(false);
+  const lastRestore = useRef("");
+  const offerRestore = async (): Promise<void> => {
+    try {
+      const prev = await window.workbench.invoke("restore:get");
+      const saved = getLibrary().saved.sessions;
+      const tabsLeft = prev.tabs.filter(
+        (t) => t.kind === "quick" || saved.some((s) => s.id === t.savedId),
+      );
+      if (tabsLeft.length > 0) {
+        setRestoreOffer({ tabs: tabsLeft, active: Math.min(prev.active, tabsLeft.length - 1) });
+        return;
+      }
+    } catch {
+      /* unreadable file: start clean */
+    }
+    restoreDecided.current = true;
+    lastRestore.current = JSON.stringify({ tabs: [], active: 0 });
+    void window.workbench.invoke("restore:set", { tabs: [], active: 0 });
+  };
+  const restoreTitle = (t: RestoreTab): string =>
+    t.kind === "quick"
+      ? t.title
+      : (getLibrary().saved.sessions.find((s) => s.id === t.savedId)?.name ?? "?");
+  const resume = async (r: RestoreState): Promise<void> => {
+    setRestoreOffer(null);
+    const planned = r.tabs.map((t) => ({ t, key: crypto.randomUUID() }));
+    setTabs((ts) => [
+      ...ts,
+      ...planned.map(({ t, key }): Tab => ({
+        key,
+        title: restoreTitle(t),
+        status: { state: "connecting" },
+        viewMode: t.viewMode,
+        ...(t.kind === "saved" ? { savedId: t.savedId } : { quick: t.opts }),
+      })),
+    ]);
+    setActive(planned[r.active]?.key ?? planned[0]?.key ?? null);
+    restoreDecided.current = true;
+    // one at a time, so host key and password requests come in order
+    for (const { t, key } of planned) {
+      if (t.kind === "saved") await connectSaved(t.savedId, key, { viewMode: t.viewMode });
+      else await connectQuick(key, t.opts);
+    }
+  };
+  const discardRestore = (): void => {
+    setRestoreOffer(null);
+    restoreDecided.current = true;
+    lastRestore.current = "";
+    void window.workbench.invoke("restore:set", { tabs: [], active: 0 });
+  };
+  useEffect(() => {
+    if (!restoreDecided.current) return;
+    const kept = tabs.filter((t) => t.savedId || t.quick);
+    const state: RestoreState = {
+      tabs: kept.map((t): RestoreTab =>
+        t.savedId
+          ? { kind: "saved", savedId: t.savedId, viewMode: t.viewMode }
+          : { kind: "quick", title: t.title, opts: t.quick!, viewMode: t.viewMode },
+      ),
+      active: Math.max(0, kept.findIndex((t) => t.key === active)),
+    };
+    const json = JSON.stringify(state);
+    if (json === lastRestore.current) return;
+    lastRestore.current = json;
+    void window.workbench.invoke("restore:set", state);
+  }, [tabs, active, restoreOffer]);
 
   const closeTab = useCallback((key: string) => {
     setTabs((ts) => {
@@ -454,11 +547,13 @@ export function App(): React.JSX.Element {
                             <button onClick={() => closeTab(t.key)}>
                               Chiudi
                             </button>
-                            {t.savedId && (
+                            {(t.savedId || t.quick) && (
                               <button
                                 className="primary"
                                 onClick={() =>
-                                  void connectSaved(t.savedId!, t.key)
+                                  void (t.savedId
+                                    ? connectSaved(t.savedId, t.key)
+                                    : connectQuick(t.key, t.quick!))
                                 }
                               >
                                 Riprova
@@ -502,6 +597,13 @@ export function App(): React.JSX.Element {
       )}
       <EditsBar />
       <QueuePanel />
+      {restoreOffer && (
+        <RestoreDialog
+          titles={restoreOffer.tabs.map(restoreTitle)}
+          onResume={() => void resume(restoreOffer)}
+          onDiscard={discardRestore}
+        />
+      )}
       <PromptHost />
       <VaultHost />
     </div>

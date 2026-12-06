@@ -4,6 +4,8 @@ import { spawn } from 'node:child_process'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, safeStorage, shell, type IpcMainInvokeEvent, type NativeImage } from 'electron'
 import type { EventChannels, FsRef, InvokeChannels, SendChannels } from '@shared/ipc'
 import { normalizeTheme, WINDOW_BACKGROUND } from '@shared/theme'
+import { sanitizeRestore, type RestoreState } from '@shared/restore'
+import { readJson, writeJsonAtomic } from './storage/jsonFile'
 import { redirectElectronPaths, resolveDataPaths } from './paths'
 import { PromptBroker } from './PromptBroker'
 import { SessionManager } from './SessionManager'
@@ -234,6 +236,14 @@ handle('ssh:connect', async (opts) => ({ sessionId: await sessions.connect(opts)
 handle('ssh:disconnect', (id) => sessions.disconnect(id))
 handle('term:open', (id, cols, rows) => sessions.openTerminal(id, cols, rows))
 handle('prompt:respond', (id, answer) => prompts.respond(id, answer))
+let restoreWriting: Promise<void> = Promise.resolve()
+handle('restore:get', async () => sanitizeRestore(await readJson<unknown>(paths.lastSession, null)))
+handle('restore:set', (state: RestoreState) => {
+  const clean = sanitizeRestore(state)
+  // serialized, so an older list never lands after a newer one
+  restoreWriting = restoreWriting.then(() => writeJsonAtomic(paths.lastSession, clean)).catch(() => {})
+  return restoreWriting
+})
 handle('app:info', () => ({ dataDir: paths.dataDir, portable: paths.portable, version: app.getVersion() }))
 handle('dialog:openFile', async (title) => {
   const opts = { title, properties: ['openFile' as const, 'showHiddenFiles' as const] }

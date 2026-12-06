@@ -42,6 +42,10 @@ copia l'intera cartella).
 
 Server SSH+SFTP di prova per test manuali: `node scripts/test-sshd.mts 2222` (utente `tester`, password `secret`; nella shell `cd <cartella>` aggiorna il pannello SFTP via OSC 7; `~/cinquantamila` contiene 50.000 file).
 
+## Riprendere la sessione precedente
+
+Se alla chiusura erano aperte delle connessioni, alla riapertura il programma chiede **Riprendere la sessione precedente?** con l'elenco delle schede. **Riprendi** le riapre nello stesso ordine, con la stessa vista (terminale o file manager) e la stessa scheda in primo piano, riconnettendole una alla volta; **No, inizia da zero** le dimentica. L'elenco sta in `data/last-session.json` e non contiene mai password o passphrase: le sessioni salvate usano quelle cifrate nel vault, le connessioni rapide le chiedono di nuovo. Non vengono ripresi la cartella corrente né il contenuto del terminale (i comandi in esecuzione sul server terminano con la disconnessione).
+
 ## Tema
 
 Il pulsante ☀ / ☾ in alto a destra, nella barra delle schede, passa dal tema scuro (predefinito) a quello chiaro e viceversa: cambiano insieme interfaccia, terminale e parti native della finestra. La scelta resta salvata nelle impostazioni.

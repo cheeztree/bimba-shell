@@ -1343,3 +1343,9 @@ button.primary.danger { background: var(--danger); border-color: var(--danger); 
 .watch-error { color: var(--danger); max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .watch-bar button { padding: 2px 8px; }
 .files-notice { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* previous session */
+.restore-dialog { width: 440px; }
+.restore-dialog p { margin: 0 0 8px; color: var(--fg-dim); }
+.restore-list { margin: 0 0 4px; padding-left: 20px; max-height: 200px; overflow: auto; }
+.restore-list li { padding: 2px 0; }
