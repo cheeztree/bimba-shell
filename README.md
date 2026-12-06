@@ -66,6 +66,8 @@ Come in MobaXterm/PuTTY: selezionare del testo lo copia negli appunti. Il tasto 
 
 Il pannello SFTP accanto al terminale si sposta trascinandolo per la barra del titolo: compaiono le zone **A sinistra**, **A destra** e **Sotto**, si rilascia su quella voluta (Esc annulla). La posizione resta salvata; dal menu **⋯** del pannello si può anche nasconderlo.
 
+Allo stesso modo si spostano la **barra laterale** (Sessioni / Macro / Tunnel), trascinando la maniglia ⠿ accanto alle schede verso il bordo sinistro o destro della finestra, e la **coda trasferimenti**, trascinando la sua barra del titolo in alto (sotto le schede) o in basso. Le posizioni e le dimensioni restano salvate.
+
 Sotto ogni sessione, come in MobaXterm, la **barra di monitoraggio** mostra il nome del server, l'uso della CPU con un piccolo grafico, la memoria usata / totale, la rete in uscita e in entrata (Mb/s), da quanto è acceso, gli utenti collegati e l'occupazione dei dischi (arancione oltre il 50%, rosso oltre il 90%). I dati si leggono ogni 3 secondi con un comando sulla stessa connessione (`/proc`, `who`, `df`), solo per la scheda in primo piano. Funziona sui server Linux; altrimenti la barra dice che non è disponibile. La **×** la nasconde; si riattiva dal menu **⋯** del pannello SFTP.
 
 ## MultiExec

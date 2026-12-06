@@ -4,15 +4,23 @@ import { formatSize } from '../lib/format'
 import { reloadQueue, startQueueSync, useQueue } from '../state/queue'
 import { updateLayout, updateSettings, useSettings } from '../state/settings'
 import { Splitter } from './Splitter'
+import { DragGrip } from './edgeDrag'
 
 const ARROW: Record<QueueItem['direction'], string> = { up: '↑', down: '↓', remote: '⇄', local: '→' }
 const ARROW_TITLE: Record<QueueItem['direction'], string> = { up: 'Upload', down: 'Download', remote: 'Da server a server', local: 'Su questo PC' }
 
 /**
- * Transfer queue at the bottom of the window (all sessions): a summary bar that expands into the
- * full list. Open/closed state and height are part of the layout settings.
+ * Transfer queue at the bottom (or top) of the window (all sessions): a summary bar that expands into
+ * the full list. Open/closed state, height and side are part of the layout settings.
  */
-export function QueuePanel(): React.JSX.Element | null {
+export function QueuePanel({
+  side = 'bottom',
+  onDragStart
+}: {
+  side?: 'top' | 'bottom'
+  /** pointerdown on the title bar: drag the queue to the other edge. */
+  onDragStart?: (e: React.PointerEvent) => void
+}): React.JSX.Element | null {
   const items = useQueue()
   const settings = useSettings()
   const { queueOpen, queueHeight } = settings.layout
@@ -44,17 +52,18 @@ export function QueuePanel(): React.JSX.Element | null {
   ].filter(Boolean)
   const summary = parts.length ? parts.join(' · ') : 'Nessun trasferimento'
 
+  const resize = (y: number): void => {
+    const top = boxRef.current?.getBoundingClientRect().top ?? 0
+    const h = side === 'top' ? y - top : window.innerHeight - y
+    updateLayout({ queueHeight: Math.round(Math.max(100, Math.min(window.innerHeight - 200, h))) })
+  }
+  const splitter = <Splitter direction="row" onDrag={resize} onDoubleClick={() => updateLayout({ queueHeight: 220 })} />
   return (
     <>
-      {queueOpen && (
-        <Splitter
-          direction="row"
-          onDrag={(y) => updateLayout({ queueHeight: Math.round(Math.max(100, Math.min(window.innerHeight - 200, window.innerHeight - y))) })}
-          onDoubleClick={() => updateLayout({ queueHeight: 220 })}
-        />
-      )}
-      <div ref={boxRef} className={`queue ${queueOpen ? 'open' : ''}`} style={queueOpen ? { height: queueHeight } : undefined}>
-        <div className="queue-head">
+      {queueOpen && side === 'bottom' && splitter}
+      <div ref={boxRef} className={`queue queue-${side} ${queueOpen ? 'open' : ''}`} style={queueOpen ? { height: queueHeight } : undefined}>
+        <div className="queue-head" onPointerDown={onDragStart}>
+          <DragGrip title="Trascina per spostare la coda in alto o in basso" />
           <button className="queue-toggle" onClick={() => updateLayout({ queueOpen: !queueOpen })} aria-expanded={queueOpen} title={queueOpen ? 'Comprimi coda' : 'Espandi coda'}>
             <span className="queue-title">Coda trasferimenti</span>
             <span className="queue-summary">{summary}</span>
@@ -114,7 +123,7 @@ export function QueuePanel(): React.JSX.Element | null {
             </>
           )}
           <button className="icon" aria-label={queueOpen ? 'Comprimi coda' : 'Espandi coda'} onClick={() => updateLayout({ queueOpen: !queueOpen })}>
-            {queueOpen ? '▼' : '▲'}
+            {queueOpen === (side === 'bottom') ? '▼' : '▲'}
           </button>
         </div>
         {queueOpen && (
@@ -136,6 +145,7 @@ export function QueuePanel(): React.JSX.Element | null {
           </div>
         )}
       </div>
+      {queueOpen && side === 'top' && splitter}
     </>
   )
 }

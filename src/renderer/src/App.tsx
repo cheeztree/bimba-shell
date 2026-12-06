@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { stripSecrets, type Places, type RestoreState, type RestoreTab } from "@shared/restore";
+import {
+  stripSecrets,
+  type Places,
+  type RestoreState,
+  type RestoreTab,
+} from "@shared/restore";
 import { tmuxNameFor } from "@shared/tmux";
 import { RestoreDialog } from "./components/RestoreDialog";
 import type {
@@ -20,6 +25,7 @@ import { TunnelPanel } from "./components/tunnels/TunnelPanel";
 import { isActive, loadTunnels, useTunnels } from "./state/tunnels";
 import { SessionView } from "./components/SessionView";
 import { Splitter } from "./components/Splitter";
+import { DockOverlay, DragGrip, startEdgeDrag } from "./components/edgeDrag";
 import { Sidebar } from "./components/sessions/Sidebar";
 import {
   askUnlock,
@@ -58,6 +64,45 @@ export function App(): React.JSX.Element {
     portable: boolean;
   } | null>(null);
   const { layout } = useSettings();
+  const sidebarSide = layout.sidebarSide === "right" ? "right" : "left";
+  const queueSide = layout.queueSide === "top" ? "top" : "bottom";
+  // drag the sidebar / transfer queue by its title to another edge of the window
+  const mainRowRef = useRef<HTMLDivElement>(null);
+  const [winDrag, setWinDrag] = useState<
+    | { what: "sidebar"; over: "left" | "right" | null }
+    | { what: "queue"; over: "top" | "bottom" | null }
+    | null
+  >(null);
+  const rowRect = (): DOMRect | undefined =>
+    mainRowRef.current?.getBoundingClientRect();
+  const startSidebarDrag = (e: React.PointerEvent): void => {
+    startEdgeDrag<"left" | "right">(e, {
+      zoneAt: (x, y) => {
+        const r = rowRect();
+        if (!r || y < r.top || y > r.bottom) return null;
+        if (x < r.left + r.width * 0.3) return "left";
+        if (x > r.right - r.width * 0.3) return "right";
+        return null;
+      },
+      onOver: (over) =>
+        setWinDrag(over === undefined ? null : { what: "sidebar", over }),
+      onDrop: (z) => z !== sidebarSide && updateLayout({ sidebarSide: z }),
+    });
+  };
+  const startQueueDrag = (e: React.PointerEvent): void => {
+    startEdgeDrag<"top" | "bottom">(e, {
+      zoneAt: (x, y) => {
+        const r = rowRect();
+        if (!r || x < r.left || x > r.right) return null;
+        if (y < r.top + r.height * 0.4) return "top";
+        if (y > r.bottom - r.height * 0.4) return "bottom";
+        return null;
+      },
+      onOver: (over) =>
+        setWinDrag(over === undefined ? null : { what: "queue", over }),
+      onDrop: (z) => z !== queueSide && updateLayout({ queueSide: z }),
+    });
+  };
   const { states: tunnelStates } = useTunnels();
   const runningTunnels = Object.values(tunnelStates).filter(isActive).length;
   const multi = useMultiExec();
@@ -185,7 +230,10 @@ export function App(): React.JSX.Element {
   };
 
   /** Quick connection reopened (previous session or "Riprova"): the password is asked again. */
-  const connectQuick = async (key: string, opts: ConnectOptions): Promise<void> => {
+  const connectQuick = async (
+    key: string,
+    opts: ConnectOptions,
+  ): Promise<void> => {
     patchTab(key, {
       status: { state: "connecting" },
       sessionId: undefined,
@@ -214,7 +262,10 @@ export function App(): React.JSX.Element {
         (t) => t.kind === "quick" || saved.some((s) => s.id === t.savedId),
       );
       if (tabsLeft.length > 0) {
-        setRestoreOffer({ tabs: tabsLeft, active: Math.min(prev.active, tabsLeft.length - 1) });
+        setRestoreOffer({
+          tabs: tabsLeft,
+          active: Math.min(prev.active, tabsLeft.length - 1),
+        });
         return;
       }
     } catch {
@@ -227,18 +278,22 @@ export function App(): React.JSX.Element {
   const restoreTitle = (t: RestoreTab): string =>
     t.kind === "quick"
       ? t.title
-      : (getLibrary().saved.sessions.find((s) => s.id === t.savedId)?.name ?? "?");
+      : (getLibrary().saved.sessions.find((s) => s.id === t.savedId)?.name ??
+        "?");
   const resume = async (r: RestoreState): Promise<void> => {
     setRestoreOffer(null);
     const planned = r.tabs.map((t) => ({ t, key: crypto.randomUUID() }));
-    for (const { t, key } of planned) if (t.places) placesRef.current.set(key, t.places);
+    for (const { t, key } of planned)
+      if (t.places) placesRef.current.set(key, t.places);
     const placeholders = planned.map(({ t, key }): Tab => ({
       key,
       title: restoreTitle(t),
       status: { state: "connecting" },
       viewMode: t.viewMode,
       places: t.places,
-      ...(t.kind === "saved" ? { savedId: t.savedId, tmux: t.tmux } : { quick: t.opts }),
+      ...(t.kind === "saved"
+        ? { savedId: t.savedId, tmux: t.tmux }
+        : { quick: t.opts }),
     }));
     tabsRef.current = [...tabsRef.current, ...placeholders];
     setTabs((ts) => [...ts, ...placeholders]);
@@ -247,7 +302,10 @@ export function App(): React.JSX.Element {
     // one at a time, so host key and password requests come in order
     for (const { t, key } of planned) {
       if (t.kind === "saved")
-        await connectSaved(t.savedId, key, { viewMode: t.viewMode, tmux: t.tmux });
+        await connectSaved(t.savedId, key, {
+          viewMode: t.viewMode,
+          tmux: t.tmux,
+        });
       else await connectQuick(key, t.opts);
     }
   };
@@ -265,10 +323,25 @@ export function App(): React.JSX.Element {
         const places = placesRef.current.get(t.key);
         const extra = places ? { places } : {};
         return t.savedId
-          ? { kind: "saved", savedId: t.savedId, viewMode: t.viewMode, ...extra, ...(t.tmux ? { tmux: t.tmux } : {}) }
-          : { kind: "quick", title: t.title, opts: t.quick!, viewMode: t.viewMode, ...extra };
+          ? {
+              kind: "saved",
+              savedId: t.savedId,
+              viewMode: t.viewMode,
+              ...extra,
+              ...(t.tmux ? { tmux: t.tmux } : {}),
+            }
+          : {
+              kind: "quick",
+              title: t.title,
+              opts: t.quick!,
+              viewMode: t.viewMode,
+              ...extra,
+            };
       }),
-      active: Math.max(0, kept.findIndex((t) => t.key === activeRef.current)),
+      active: Math.max(
+        0,
+        kept.findIndex((t) => t.key === activeRef.current),
+      ),
     };
     const json = JSON.stringify(state);
     if (json === lastRestore.current) return;
@@ -358,37 +431,76 @@ export function App(): React.JSX.Element {
       : "sessions";
   const sideTabs = (
     <div
-      className="segmented sb-tabs"
-      role="tablist"
-      aria-label="Barra laterale"
+      className="sb-top"
+      onPointerDown={startSidebarDrag}
+      title="Trascina per spostare la barra laterale a sinistra o a destra"
     >
-      {(
-        [
-          ["sessions", "Sessioni"],
-          ["macros", "Macro"],
-          ["tunnels", "Tunnel"],
-        ] as const
-      ).map(([id, label]) => (
-        <button
-          key={id}
-          role="tab"
-          aria-selected={sideTab === id}
-          className={sideTab === id ? "on" : ""}
-          onClick={() => updateLayout({ sidebarTab: id })}
-        >
-          {label}
-          {id === "tunnels" && runningTunnels > 0 && (
-            <span
-              className="sb-badge"
-              title={`${runningTunnels} tunnel attivi`}
-            >
-              {runningTunnels}
-            </span>
-          )}
-        </button>
-      ))}
+      <DragGrip title="Trascina per spostare la barra laterale" />
+      <div
+        className="segmented sb-tabs"
+        role="tablist"
+        aria-label="Barra laterale"
+      >
+        {(
+          [
+            ["sessions", "Sessioni"],
+            ["macros", "Macro"],
+            ["tunnels", "Tunnel"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            role="tab"
+            aria-selected={sideTab === id}
+            className={sideTab === id ? "on" : ""}
+            onClick={() => updateLayout({ sidebarTab: id })}
+          >
+            {label}
+            {id === "tunnels" && runningTunnels > 0 && (
+              <span
+                className="sb-badge"
+                title={`${runningTunnels} tunnel attivi`}
+              >
+                {runningTunnels}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
     </div>
   );
+
+  const sidebarSplitter = (
+    <Splitter
+      direction="col"
+      onDrag={(x) => {
+        const r = rowRect();
+        const w =
+          sidebarSide === "right" && r ? r.right - x : x - (r?.left ?? 0);
+        updateLayout({
+          sidebarWidth: Math.round(Math.max(170, Math.min(560, w))),
+        });
+      }}
+      onDoubleClick={() => updateLayout({ sidebarWidth: 250 })}
+    />
+  );
+  const sidebar = layout.sidebarVisible ? (
+    <>
+      {sidebarSide === "right" && sidebarSplitter}
+      {sideTab === "macros" ? (
+        <MacroPanel header={sideTabs} />
+      ) : sideTab === "tunnels" ? (
+        <TunnelPanel header={sideTabs} />
+      ) : (
+        <Sidebar
+          header={sideTabs}
+          onConnect={(id) => void connectSaved(id)}
+          onQuickConnect={() => setShowConnect(true)}
+        />
+      )}
+      {sidebarSide === "left" && sidebarSplitter}
+    </>
+  ) : null;
 
   return (
     <div className="app">
@@ -489,9 +601,13 @@ export function App(): React.JSX.Element {
         )}
         <button
           className="theme-toggle"
-          title={theme === "dark" ? "Passa al tema chiaro" : "Passa al tema scuro"}
+          title={
+            theme === "dark" ? "Passa al tema chiaro" : "Passa al tema scuro"
+          }
           aria-label={theme === "dark" ? "Tema chiaro" : "Tema scuro"}
-          onClick={() => updateLayout({ theme: theme === "dark" ? "light" : "dark" })}
+          onClick={() =>
+            updateLayout({ theme: theme === "dark" ? "light" : "dark" })
+          }
         >
           {theme === "dark" ? "☀" : "☾"}
         </button>
@@ -502,31 +618,11 @@ export function App(): React.JSX.Element {
         )}
       </div>
 
-      <div className="main-row">
-        {layout.sidebarVisible && (
-          <>
-            {sideTab === "macros" ? (
-              <MacroPanel header={sideTabs} />
-            ) : sideTab === "tunnels" ? (
-              <TunnelPanel header={sideTabs} />
-            ) : (
-              <Sidebar
-                header={sideTabs}
-                onConnect={(id) => void connectSaved(id)}
-                onQuickConnect={() => setShowConnect(true)}
-              />
-            )}
-            <Splitter
-              direction="col"
-              onDrag={(x) =>
-                updateLayout({
-                  sidebarWidth: Math.round(Math.max(170, Math.min(560, x))),
-                })
-              }
-              onDoubleClick={() => updateLayout({ sidebarWidth: 250 })}
-            />
-          </>
-        )}
+      {queueSide === "top" && (
+        <QueuePanel side="top" onDragStart={startQueueDrag} />
+      )}
+      <div ref={mainRowRef} className={`main-row sidebar-${sidebarSide}`}>
+        {sidebarSide === "left" && sidebar}
         <div
           className={`workspace ${multi.on ? "multiexec" : ""}`}
           style={
@@ -634,6 +730,25 @@ export function App(): React.JSX.Element {
             </div>
           )}
         </div>
+        {sidebarSide === "right" && sidebar}
+        {winDrag?.what === "sidebar" && (
+          <DockOverlay
+            zones={["left", "right"] as const}
+            over={winDrag.over}
+            labels={{
+              left: "Barra laterale a sinistra",
+              right: "Barra laterale a destra",
+            }}
+          />
+        )}
+        {winDrag?.what === "queue" && (
+          <DockOverlay
+            className="queue-drop"
+            zones={["top", "bottom"] as const}
+            over={winDrag.over}
+            labels={{ top: "Coda in alto", bottom: "Coda in basso" }}
+          />
+        )}
       </div>
 
       {showConnect && (
@@ -645,7 +760,9 @@ export function App(): React.JSX.Element {
         />
       )}
       <EditsBar />
-      <QueuePanel />
+      {queueSide === "bottom" && (
+        <QueuePanel side="bottom" onDragStart={startQueueDrag} />
+      )}
       {restoreOffer && (
         <RestoreDialog
           titles={restoreOffer.tabs.map(restoreTitle)}

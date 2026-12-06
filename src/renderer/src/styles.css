@@ -1373,3 +1373,17 @@ button.primary.danger { background: var(--danger); border-color: var(--danger); 
 .dock-zone.zone-right { right: 8px; top: 8px; bottom: 8px; width: 22%; }
 .dock-zone.zone-bottom { left: calc(22% + 16px); right: calc(22% + 16px); bottom: 8px; height: 28%; }
 .dock-zone.over { border-color: var(--accent); color: var(--fg); background: color-mix(in srgb, var(--accent) 25%, transparent); }
+
+/* ---- movable sidebar and transfer queue (drag the title) ---- */
+.main-row { position: relative; }
+.main-row.sidebar-right .sidebar { border-right: 0; border-left: 1px solid var(--border); }
+.sb-top { display: flex; align-items: center; gap: 2px; margin: 10px 10px 0 2px; cursor: grab; }
+.sb-top .sb-tabs { margin: 0; flex: 1; min-width: 0; }
+.queue-head { cursor: grab; }
+.queue-head button, .queue-head select, .queue-head label { cursor: pointer; }
+.queue.queue-top { border-top: 0; border-bottom: 1px solid var(--border); }
+.drag-grip { color: var(--fg-dim); font-size: 13px; line-height: 1; padding: 2px 3px; cursor: grab; user-select: none; opacity: 0.6; flex: none; }
+.drag-grip:hover { opacity: 1; color: var(--fg); }
+body.dock-dragging, body.dock-dragging * { cursor: grabbing !important; }
+.dock-zone.zone-top { left: 8px; right: 8px; top: 8px; height: 28%; }
+.queue-drop .dock-zone.zone-bottom { left: 8px; right: 8px; }

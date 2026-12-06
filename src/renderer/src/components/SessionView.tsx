@@ -4,6 +4,7 @@ import { updateLayout, useSettings } from '../state/settings'
 import { ContextMenu, type MenuItem } from './ContextMenu'
 import { FilePanel } from './files/FilePanel'
 import { Splitter } from './Splitter'
+import { DockOverlay, startEdgeDrag } from './edgeDrag'
 import { TerminalView } from './TerminalView'
 import { MonitorBar } from './MonitorBar'
 import { SyncDialog } from './files/SyncDialog'
@@ -92,34 +93,12 @@ export function SessionView({ sessionId, hostId, active, closed, viewMode, resum
     return y > r.top + r.height / 2 ? 'bottom' : null
   }
   const startDockDrag = (e: React.PointerEvent): void => {
-    const t = e.target as HTMLElement
-    if (e.button !== 0 || !t.closest('.fp-head') || t.closest('button, input, label, a')) return
-    e.preventDefault() // no text selection while dragging
-    window.getSelection()?.removeAllRanges()
-    const x0 = e.clientX
-    const y0 = e.clientY
-    let dragging = false
-    let over: DockSide | null = null
-    const move = (ev: PointerEvent): void => {
-      if (!dragging && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return
-      dragging = true
-      over = zoneAt(ev.clientX, ev.clientY)
-      setDockDrag({ over })
-    }
-    const end = (drop: boolean): void => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
-      window.removeEventListener('keydown', key, true)
-      setDockDrag(null)
-      if (drop && dragging && over && over !== dock) updateLayout({ sftpDock: over })
-    }
-    const up = (): void => end(true)
-    const key = (ev: KeyboardEvent): void => {
-      if (ev.key === 'Escape') end(false)
-    }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up)
-    window.addEventListener('keydown', key, true)
+    if (!(e.target as HTMLElement).closest('.fp-head')) return
+    startEdgeDrag(e, {
+      zoneAt,
+      onOver: (over) => setDockDrag(over === undefined ? null : { over }),
+      onDrop: (z) => z !== dock && updateLayout({ sftpDock: z })
+    })
   }
 
   const resizeDock = (pos: number): void => {
@@ -192,15 +171,7 @@ export function SessionView({ sessionId, hostId, active, closed, viewMode, resum
             {sftpPanel}
           </>
         )}
-        {dockDrag && (
-          <div className="dock-drop" aria-hidden>
-            {(['left', 'right', 'bottom'] as const).map((z) => (
-              <div key={z} className={`dock-zone zone-${z} ${dockDrag.over === z ? 'over' : ''}`}>
-                {DOCK_LABELS[z]}
-              </div>
-            ))}
-          </div>
-        )}
+        {dockDrag && <DockOverlay zones={['left', 'right', 'bottom'] as const} over={dockDrag.over} labels={DOCK_LABELS} />}
       </div>
       {filesOpened ? (
         <div className="files-area" hidden={viewMode !== 'files'}>

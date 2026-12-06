@@ -144,6 +144,8 @@ export interface LayoutSettings {
   /** Saved-sessions sidebar. */
   sidebarVisible: boolean
   sidebarWidth: number
+  /** Side of the window the sidebar sits on (drag its title to move it). */
+  sidebarSide: 'left' | 'right'
   /** Sidebar folders shown collapsed. */
   collapsedFolders: string[]
   /** Sidebar content: saved sessions or macros. */
@@ -155,6 +157,8 @@ export interface LayoutSettings {
   /** Transfer queue panel at the bottom of the window: expanded or just the summary bar. */
   queueOpen: boolean
   queueHeight: number
+  /** Transfer queue at the bottom of the window or at the top, under the tabs. */
+  queueSide: 'bottom' | 'top'
 }
 
 export type ColumnId = 'name' | 'size' | 'type' | 'mtime' | 'perms' | 'owner'
@@ -198,12 +202,14 @@ export const DEFAULT_SETTINGS: Settings = {
     columns: ['name', 'size', 'mtime', 'perms'],
     sidebarVisible: true,
     sidebarWidth: 250,
+    sidebarSide: 'left',
     collapsedFolders: [],
     sidebarTab: 'sessions',
     theme: 'dark',
     monitorBar: true,
     queueOpen: false,
-    queueHeight: 220
+    queueHeight: 220,
+    queueSide: 'bottom'
   },
   bookmarks: [],
   transfers: { maxParallel: 2, autoRetry: 3, tempName: true },
