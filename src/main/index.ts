@@ -1,5 +1,6 @@
 import { join } from 'node:path'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
+import { existsSync } from 'node:fs'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell, type IpcMainInvokeEvent, type NativeImage } from 'electron'
 import type { EventChannels, FsRef, InvokeChannels, SendChannels } from '@shared/ipc'
 import { redirectElectronPaths, resolveDataPaths } from './paths'
 import { PromptBroker } from './PromptBroker'
@@ -11,6 +12,9 @@ import { SettingsStore } from './SettingsStore'
 import { ClipboardService } from './clipboard/ClipboardService'
 import { addonCandidates, loadNativeClipboard } from './clipboard/nativeClipboard'
 import type { Endpoint } from './transfer/CopyEngine'
+import { TransferQueue, type EndpointLease } from './transfer/TransferQueue'
+import { RemoteFs } from './fs/RemoteFs'
+import { localPath } from './fs/paths'
 
 // Portable: everything (including Chromium's profile) lives in the data folder.
 const paths = resolveDataPaths()
@@ -35,18 +39,62 @@ const endpointFor = (ref: FsRef): Endpoint => {
   if (!conn) throw new Error('La sessione è chiusa')
   return { fs: sessions.remoteFs(ref.sessionId), host: sessions.hostId(ref.sessionId), exec: (cmd) => conn.exec(cmd) }
 }
+/** Endpoint for one queue item: remote side on a pooled SFTP connection, never the browsing channel. */
+const leaseFor = async (ref: FsRef): Promise<EndpointLease> => {
+  if (ref.kind === 'local') return { endpoint: { fs: localFs, host: 'local' }, release: () => {} }
+  const conn = sessions.get(ref.sessionId)
+  if (!conn) throw new Error('La sessione è chiusa')
+  const lease = await sessions.leaseTransfer(ref.sessionId)
+  return {
+    endpoint: { fs: new RemoteFs(async () => lease.sftp), host: sessions.hostId(ref.sessionId), exec: (cmd) => conn.exec(cmd) },
+    release: (broken) => lease.release(broken),
+    via: lease.via
+  }
+}
+const queue = new TransferQueue({
+  lease: leaseFor,
+  label: (ref) => (ref.kind === 'local' ? 'Questo PC' : (sessions.get(ref.sessionId) ? sessions.hostId(ref.sessionId) : 'sessione chiusa')),
+  askConflict: async (req) => {
+    const a = await prompts.ask({ kind: 'conflict', ...req })
+    return a && a.kind === 'conflict' ? { action: a.action, applyToAll: a.applyToAll } : null
+  },
+  emit: (item) => emit('queue:update', item),
+  emitRemoved: (ids) => emit('queue:removed', { ids })
+})
+void settings.get().then((s) => queue.setLimits(s.transfers))
 const native = loadNativeClipboard(addonCandidates(app.isPackaged ? process.resourcesPath : undefined, app.getAppPath()))
 const clip = new ClipboardService({
   native,
   readText: () => clipboard.readText(),
   writeText: (t) => void clipboard.writeText(t).catch((e) => console.warn('clipboard.writeText:', e)),
   endpoint: endpointFor,
-  label: (ref) => (ref.kind === 'local' ? 'Questo PC' : sessions.hostId(ref.sessionId)),
-  askConflict: (req) => prompts.ask({ kind: 'conflict', ...req }),
-  emitProgress: (p) => emit('op:progress', p),
+  queue,
   stagingDir: join(paths.cache, 'clipboard')
 })
 void clip.cleanStaging()
+
+let dragIcon: NativeImage | null = null
+/** Icon shown under the cursor while dragging files out to Explorer (startDrag requires one). */
+function getDragIcon(): NativeImage {
+  if (!dragIcon) {
+    const size = 32
+    const buf = Buffer.alloc(size * size * 4)
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const i = (y * size + x) * 4
+        const inside = x >= 6 && x < 26 && y >= 3 && y < 29
+        const border = inside && (x === 6 || x === 25 || y === 3 || y === 28)
+        // BGRA: light page with an accent border
+        buf[i] = border ? 0xcc : 0xf0
+        buf[i + 1] = border ? 0x7a : 0xf0
+        buf[i + 2] = border ? 0x0e : 0xf0
+        buf[i + 3] = inside ? 0xff : 0x00
+      }
+    }
+    dragIcon = nativeImage.createFromBitmap(buf, { width: size, height: size })
+  }
+  return dragIcon
+}
 
 function handle<K extends keyof InvokeChannels>(
   channel: K,
@@ -90,16 +138,28 @@ handle('fs:delete', (ref, paths) => fsFor(ref).delete(paths))
 handle('fs:chmod', (ref, paths, mode, recursive) => fsFor(ref).chmod(paths, mode, recursive))
 handle('fs:complete', (ref, partial) => fsFor(ref).complete(partial))
 handle('settings:get', () => settings.get())
-handle('settings:set', (s) => settings.set(s))
+handle('settings:set', (s) => {
+  queue.setLimits(s.transfers)
+  return settings.set(s)
+})
 handle('ssh:hostId', (id) => sessions.hostId(id))
 handle('clip:copy', (ref, paths, move) => clip.copy(ref, paths, move))
 handle('clip:paste', (ref, destDir) => clip.paste(ref, destDir))
 handle('clip:prepareExplorer', () => clip.prepareExplorer(false))
 handle('clip:status', () => clip.status())
 handle('clip:writeText', (text) => clip.writeText(text))
-handle('op:cancel', (opId) => clip.cancel(opId))
+handle('queue:add', (req) => queue.add(req).id)
+handle('queue:list', () => queue.list())
+handle('queue:action', (id, action) => queue.action(id, action))
+handle('queue:pauseAll', (paused) => queue.pauseAll(paused))
+handle('queue:clearFinished', () => queue.clearFinished())
 listen('term:write', (id, data) => sessions.write(id, data))
 listen('term:resize', (id, cols, rows) => sessions.resize(id, cols, rows))
+// Local files dragged out of a panel: Windows performs the drag, so Explorer (or any app) can take them.
+listen('drag:start', (files) => {
+  const ok = Array.isArray(files) && files.length > 0 && files.every((f) => typeof f === 'string' && !localPath.isRoot(f) && existsSync(f))
+  if (ok && mainWindow) mainWindow.webContents.startDrag({ file: files[0], files, icon: getDragIcon() })
+})
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({

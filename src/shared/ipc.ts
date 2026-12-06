@@ -121,6 +121,9 @@ export interface LayoutSettings {
   showHidden: boolean
   /** Columns shown in file panels, in order. */
   columns: ColumnId[]
+  /** Transfer queue panel at the bottom of the window: expanded or just the summary bar. */
+  queueOpen: boolean
+  queueHeight: number
 }
 
 export type ColumnId = 'name' | 'size' | 'type' | 'mtime' | 'perms' | 'owner'
@@ -132,9 +135,17 @@ export interface Bookmark {
   scope: string
 }
 
+export interface TransferSettings {
+  /** Queue items running at the same time (each on its own SFTP connection). */
+  maxParallel: number
+  /** Automatic retries after a network error (0 = off). */
+  autoRetry: number
+}
+
 export interface Settings {
   layout: LayoutSettings
   bookmarks: Bookmark[]
+  transfers: TransferSettings
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -145,27 +156,44 @@ export const DEFAULT_SETTINGS: Settings = {
     commanderLocalSide: 'left',
     commanderSplit: 0.5,
     showHidden: false,
-    columns: ['name', 'size', 'mtime', 'perms']
+    columns: ['name', 'size', 'mtime', 'perms'],
+    queueOpen: false,
+    queueHeight: 220
   },
-  bookmarks: []
+  bookmarks: [],
+  transfers: { maxParallel: 2, autoRetry: 3 }
 }
 
 /** Result of Ctrl+V. */
 export type PasteOutcome =
-  /** Files were copied/moved. The renderer refreshes the `refresh` folders. */
-  | { kind: 'done'; copied: number; skipped: number; errors: { path: string; message: string }[]; refresh: { ref: FsRef; path: string }[] }
-  | { kind: 'cancelled'; refresh: { ref: FsRef; path: string }[] }
+  /** Files were added to the transfer queue. */
+  | { kind: 'queued'; jobId: string }
   /** The clipboard held a path as text: open it. */
   | { kind: 'navigate'; target: 'local' | 'remote'; path: string }
   | { kind: 'empty' }
 
-export type OperationState = 'running' | 'done' | 'error' | 'cancelled'
+/** A copy/move/download: from Ctrl+V, drag & drop, or staging remote files for Explorer. */
+export interface TransferRequest {
+  source: FsRef
+  paths: string[]
+  target: FsRef
+  destDir: string
+  move: boolean
+}
 
-/** Progress of a copy/move/download started from the clipboard (main -> renderer). */
-export interface OperationProgress {
-  opId: string
+export type QueueState = 'queued' | 'running' | 'paused' | 'retrying' | 'done' | 'error' | 'cancelled'
+
+/** One row of the transfer queue (main -> renderer). */
+export interface QueueItem {
+  id: string
   title: string
-  state: OperationState
+  /** up = upload, down = download, remote = server to server, local = on this PC. */
+  direction: 'up' | 'down' | 'remote' | 'local'
+  move: boolean
+  sourceLabel: string
+  targetLabel: string
+  destDir: string
+  state: QueueState
   bytesDone: number
   bytesTotal: number
   filesDone: number
@@ -173,8 +201,22 @@ export interface OperationProgress {
   current?: string
   /** Bytes per second, smoothed. */
   speed: number
+  /** 1-based attempt number; > 1 after automatic retries. */
+  attempt: number
+  maxAttempts: number
+  /** When state is 'retrying': ms epoch of the next attempt. */
+  retryAt?: number
   error?: string
+  /** Per-file problems of the last attempt. */
+  errors: { path: string; message: string }[]
+  skipped: number
+  /** Folders to refresh in the panels when the item finishes. */
+  refresh: { ref: FsRef; path: string }[]
+  /** How the remote side is reached: own SSH connection, or an extra channel on the main one. */
+  via?: 'connection' | 'channel'
 }
+
+export type QueueAction = 'pause' | 'resume' | 'cancel' | 'retry' | 'up' | 'down' | 'remove'
 
 export interface ClipboardStatus {
   /** What a Ctrl+V would paste right now. */
@@ -206,19 +248,26 @@ export interface InvokeChannels {
   'ssh:hostId': (sessionId: SessionId) => string
   /** Ctrl+C / Ctrl+X on files. Local files also go to the Windows clipboard (CF_HDROP). */
   'clip:copy': (ref: FsRef, paths: string[], move: boolean) => void
-  /** Ctrl+V into a folder. Resolves when the operation is over (progress arrives as op:progress). */
+  /** Ctrl+V into a folder: adds a queue item (or opens a path found as text). */
   'clip:paste': (ref: FsRef, destDir: string) => PasteOutcome
   /** Remote files copied with Ctrl+C: download to a temp folder and offer them to Explorer. */
   'clip:prepareExplorer': () => void
   'clip:status': () => ClipboardStatus
   'clip:writeText': (text: string) => void
-  'op:cancel': (opId: string) => void
+  /** Drag & drop and any other transfer: adds a queue item, returns its id. */
+  'queue:add': (req: TransferRequest) => string
+  'queue:list': () => QueueItem[]
+  'queue:action': (id: string, action: QueueAction) => void
+  'queue:pauseAll': (paused: boolean) => void
+  'queue:clearFinished': () => void
 }
 
 /** Fire-and-forget channels renderer -> main (ipcRenderer.send). */
 export interface SendChannels {
   'term:write': (sessionId: SessionId, data: string) => void
   'term:resize': (sessionId: SessionId, cols: number, rows: number) => void
+  /** A drag of local files started in a panel: hand it to Windows so Explorer can take them. */
+  'drag:start': (paths: string[]) => void
 }
 
 /** Events main -> renderer (webContents.send). */
@@ -227,17 +276,19 @@ export interface EventChannels {
   'term:exit': { sessionId: SessionId; code: number | null }
   'ssh:status': { sessionId: SessionId; status: SessionStatus }
   'prompt:request': PromptRequest
-  'op:progress': OperationProgress
+  'queue:update': QueueItem
+  'queue:removed': { ids: string[] }
 }
 
 export const INVOKE_CHANNELS = [
   'ssh:connect', 'ssh:disconnect', 'term:open', 'prompt:respond', 'app:info', 'dialog:openFile',
   'fs:list', 'fs:home', 'fs:stat', 'fs:mkdir', 'fs:rename', 'fs:delete', 'fs:chmod', 'fs:complete',
   'settings:get', 'settings:set', 'ssh:hostId',
-  'clip:copy', 'clip:paste', 'clip:prepareExplorer', 'clip:status', 'clip:writeText', 'op:cancel'
+  'clip:copy', 'clip:paste', 'clip:prepareExplorer', 'clip:status', 'clip:writeText',
+  'queue:add', 'queue:list', 'queue:action', 'queue:pauseAll', 'queue:clearFinished'
 ] as const satisfies readonly (keyof InvokeChannels)[]
-export const SEND_CHANNELS = ['term:write', 'term:resize'] as const satisfies readonly (keyof SendChannels)[]
-export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'op:progress'] as const satisfies readonly (keyof EventChannels)[]
+export const SEND_CHANNELS = ['term:write', 'term:resize', 'drag:start'] as const satisfies readonly (keyof SendChannels)[]
+export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'queue:update', 'queue:removed'] as const satisfies readonly (keyof EventChannels)[]
 
 export interface WorkbenchApi {
   invoke<K extends keyof InvokeChannels>(
@@ -247,4 +298,6 @@ export interface WorkbenchApi {
   send<K extends keyof SendChannels>(channel: K, ...args: Parameters<SendChannels[K]>): void
   /** Subscribe to an event; returns an unsubscribe function. */
   on<K extends keyof EventChannels>(channel: K, listener: (payload: EventChannels[K]) => void): () => void
+  /** Path on disk of a File from a drop event (Explorer -> app). */
+  pathForFile(file: File): string
 }

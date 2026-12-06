@@ -39,11 +39,33 @@ export interface CopyRequest {
   move: boolean
 }
 
+export type Placement = { dst: string; mode: 'new' | 'overwrite-file' | 'merge-dir' }
+
+/**
+ * Remembered between attempts of the same queue job (pause/resume, auto-retry), so a new attempt
+ * skips finished files, resumes partial ones and never asks the same conflict question twice.
+ */
+export interface ResumeState {
+  /** Source path -> where it goes (null = skipped). Top-level items and conflict-resolved files. */
+  placed: Map<string, Placement | null>
+  /** Source files (or top-level items copied server-side) already completed. */
+  done: Set<string>
+  applyAll: ConflictAction | null
+  /** `.wbpart` files left on the target by a paused/failed attempt (deleted if the job is cancelled). */
+  partials: Set<string>
+}
+export const newResumeState = (): ResumeState => ({ placed: new Map(), done: new Set(), applyAll: null, partials: new Set() })
+
+/** Abort reason meaning "pause": keep partial files so the next attempt resumes them. */
+export const PAUSE_REASON = 'pause'
+
 export interface CopyHooks {
   /** Asked once per conflicting file unless the user picked "apply to all". null cancels everything. */
   onConflict: (q: ConflictQuestion) => Promise<ConflictReply>
   onProgress?: (p: CopyProgress) => void
   signal?: AbortSignal
+  /** Enables resuming: partial files are kept on errors/pause and continued next time. */
+  resume?: ResumeState
 }
 
 export interface CopyResult {
@@ -51,8 +73,8 @@ export interface CopyResult {
   skipped: number
   /** Final destination paths of the top-level items. */
   targets: string[]
-  /** Items that could not be copied, with the reason. */
-  errors: { path: string; message: string }[]
+  /** Items that could not be copied, with the reason. `transient` = worth retrying (network trouble). */
+  errors: { path: string; message: string; transient?: boolean }[]
 }
 
 export class CopyCancelledError extends Error {
@@ -60,6 +82,31 @@ export class CopyCancelledError extends Error {
     super('Operazione annullata')
     this.name = 'CopyCancelledError'
   }
+}
+
+/** A problem a retry can't fix (copying a folder into itself, file vs folder, ...). */
+export class PermanentCopyError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'PermanentCopyError'
+  }
+}
+
+const PERMANENT_ERRNO = new Set(['ENOENT', 'EACCES', 'EPERM', 'EEXIST', 'EISDIR', 'ENOTDIR', 'ENOSPC', 'EROFS', 'ENAMETOOLONG', 'EINVAL'])
+
+/**
+ * True for failures that may go away by trying again: dropped connections, timeouts, closed channels.
+ * SFTP status errors (no such file = 2, permission denied = 3, failure = 4, ...) and local errno codes
+ * like ENOENT/EACCES/ENOSPC are permanent.
+ */
+export function isTransientError(e: unknown): boolean {
+  if (e instanceof PermanentCopyError || e instanceof CopyCancelledError) return false
+  const err = e as { code?: unknown; message?: string; level?: string }
+  if (typeof err.code === 'number') return false // SFTP status code from the server
+  if (typeof err.code === 'string' && PERMANENT_ERRNO.has(err.code)) return false
+  if (err.level === 'client-socket' || err.level === 'client-timeout') return true
+  if (typeof err.code === 'string' && /^(ECONN|ETIMEDOUT|EPIPE|ENOTCONN|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN)/.test(err.code)) return true
+  return /not connected|no response|channel.*clos|connection.*(lost|lose|clos|reset)|socket|timed? ?out|unable to start subsystem|ECONNRESET/i.test(err.message ?? '')
 }
 
 /** Suffix of partial uploads: written under a temp name, renamed when complete. */
@@ -100,18 +147,20 @@ interface FilePlan {
  * Serializes conflict questions and remembers "apply to all".
  */
 class ConflictGate {
-  private all: ConflictAction | null = null
   private chain: Promise<unknown> = Promise.resolve()
-  constructor(private readonly ask: CopyHooks['onConflict']) {}
+  constructor(
+    private readonly ask: CopyHooks['onConflict'],
+    private readonly state: { applyAll: ConflictAction | null }
+  ) {}
 
   resolve(q: ConflictQuestion): Promise<'overwrite' | 'skip' | 'rename'> {
     const run = async (): Promise<'overwrite' | 'skip' | 'rename'> => {
-      let action = this.all
+      let action = this.state.applyAll
       if (!action) {
         const reply = await this.ask(q)
         if (!reply) throw new CopyCancelledError()
         action = reply.action
-        if (reply.applyToAll) this.all = action
+        if (reply.applyToAll) this.state.applyAll = action
       }
       return decideConflict(action, q.source, q.target)
     }
@@ -124,7 +173,8 @@ class ConflictGate {
 export async function copyItems(req: CopyRequest, hooks: CopyHooks): Promise<CopyResult> {
   const { source, target, destDir, move } = req
   const result: CopyResult = { copied: 0, skipped: 0, targets: [], errors: [] }
-  const gate = new ConflictGate(hooks.onConflict)
+  const rs = hooks.resume ?? newResumeState() // a throwaway state when the caller doesn't resume
+  const gate = new ConflictGate(hooks.onConflict, rs)
   const checkAbort = (): void => {
     if (hooks.signal?.aborted) throw new CopyCancelledError()
   }
@@ -135,12 +185,19 @@ export async function copyItems(req: CopyRequest, hooks: CopyHooks): Promise<Cop
   const tops: FileEntry[] = []
   for (const p of req.paths) {
     checkAbort()
+    if (rs.done.has(p)) {
+      // completed by an earlier attempt (for a move it may not even exist any more)
+      result.copied++
+      const pl = rs.placed.get(p)
+      if (pl) result.targets.push(pl.dst)
+      continue
+    }
     tops.push(await source.fs.stat(p))
   }
   if (sameFsSemantics) {
     for (const t of tops) {
       if (isDir(t) && isSameOrInside(t.path, destDir, target.fs.separator)) {
-        throw new Error(`Impossibile copiare "${t.name}" dentro se stessa`)
+        throw new PermanentCopyError(`Impossibile copiare "${t.name}" dentro se stessa`)
       }
     }
   }
@@ -151,8 +208,14 @@ export async function copyItems(req: CopyRequest, hooks: CopyHooks): Promise<Cop
   const existing = new Map(destListing.entries.map((e) => [ci ? e.name.toLowerCase() : e.name, e]))
   const findExisting = (name: string): FileEntry | undefined => existing.get(ci ? name.toLowerCase() : name)
 
-  /** Decides where a top-level item goes. null = skip. */
-  const placeTop = async (t: FileEntry): Promise<{ dst: string; mode: 'new' | 'overwrite-file' | 'merge-dir' } | null> => {
+  /** Decides where a top-level item goes (once per job, even across attempts). null = skip. */
+  const placeTop = async (t: FileEntry): Promise<Placement | null> => {
+    if (rs.placed.has(t.path)) return rs.placed.get(t.path)!
+    const p = await placeTopNow(t)
+    rs.placed.set(t.path, p)
+    return p
+  }
+  const placeTopNow = async (t: FileEntry): Promise<Placement | null> => {
     const sameLocation = sameFsSemantics && samePath(target.fs, parentOf(source.fs, t.path), destDir)
     if (sameLocation) {
       if (move) return null // moving into the folder it is already in: nothing to do
@@ -177,7 +240,7 @@ export async function copyItems(req: CopyRequest, hooks: CopyHooks): Promise<Cop
       taken.add(name)
       return { dst: join(target.fs, destDir, name), mode: 'new' }
     }
-    if (isDir(t) !== isDir(ex)) throw new Error(`"${t.name}": non si può sovrascrivere ${isDir(ex) ? 'una cartella con un file' : 'un file con una cartella'}`)
+    if (isDir(t) !== isDir(ex)) throw new PermanentCopyError(`"${t.name}": non si può sovrascrivere ${isDir(ex) ? 'una cartella con un file' : 'un file con una cartella'}`)
     return { dst: ex.path, mode: 'overwrite-file' }
   }
 
@@ -205,6 +268,7 @@ export async function copyItems(req: CopyRequest, hooks: CopyHooks): Promise<Cop
       else {
         result.copied++
         result.targets.push(place.dst)
+        rs.done.add(t.path)
       }
       done.push(i)
     }
@@ -230,6 +294,7 @@ export async function copyItems(req: CopyRequest, hooks: CopyHooks): Promise<Cop
         await source.fs.rename(t.path, place.dst)
         result.copied++
         result.targets.push(place.dst)
+        rs.done.add(t.path)
         continue
       } catch {
         // different volume (EXDEV) or server refused: copy then delete
@@ -319,10 +384,28 @@ export async function copyItems(req: CopyRequest, hooks: CopyHooks): Promise<Cop
     })
   }
 
+  const skipFile = (f: FilePlan): void => {
+    incomplete.add(f.top)
+    result.skipped++
+    progress.bytesTotal -= f.src.size
+    progress.filesTotal--
+    emit()
+  }
+
   await mapLimit(files, 3, async (f) => {
     checkAbort()
+    if (rs.done.has(f.src.path)) {
+      // finished by an earlier attempt
+      progress.bytesDone += f.src.size
+      progress.filesDone++
+      if (f.top >= 0 && pending[f.top] && !isDir(pending[f.top].top)) result.targets.push(f.dst)
+      return emit()
+    }
     let dst = f.dst
-    if (!f.fresh) {
+    const decided = rs.placed.get(f.src.path)
+    if (decided === null) return skipFile(f)
+    if (decided) dst = decided.dst
+    else if (!f.fresh) {
       const ex = await statOrNull(target.fs, dst)
       if (ex) {
         if (isDir(ex)) {
@@ -336,33 +419,33 @@ export async function copyItems(req: CopyRequest, hooks: CopyHooks): Promise<Cop
           target: { path: ex.path, size: ex.size, mtime: ex.mtime, dir: false }
         })
         if (decision === 'skip') {
-          incomplete.add(f.top)
-          result.skipped++
-          progress.bytesTotal -= f.src.size
-          progress.filesTotal--
-          emit()
-          return
+          rs.placed.set(f.src.path, null)
+          return skipFile(f)
         }
         if (decision === 'rename') {
           const dir = parentOf(target.fs, dst)
           const names = (await target.fs.list(dir)).entries.map((e) => e.name)
           dst = join(target.fs, dir, uniqueName(f.src.name, names, ci))
         }
+        rs.placed.set(f.src.path, { dst, mode: decision === 'rename' ? 'new' : 'overwrite-file' })
       }
     }
     progress.current = f.src.name
     emit()
     try {
-      await copyFile(source.fs, f.src, target.fs, dst, hooks.signal, (n) => {
+      rs.partials.add(dst + PART_SUFFIX)
+      await copyFile(source.fs, f.src, target.fs, dst, hooks.signal, !!hooks.resume, (n) => {
         progress.bytesDone += n
         emit()
       })
+      rs.partials.delete(dst + PART_SUFFIX)
+      rs.done.add(f.src.path)
       progress.filesDone++
       if (f.top >= 0 && pending[f.top] && !isDir(pending[f.top].top)) result.targets.push(dst)
     } catch (e) {
       if (e instanceof CopyCancelledError || hooks.signal?.aborted) throw new CopyCancelledError()
       incomplete.add(f.top)
-      result.errors.push({ path: f.src.path, message: (e as Error).message })
+      result.errors.push({ path: f.src.path, message: (e as Error).message, transient: isTransientError(e) })
     }
     emit()
   })
@@ -372,6 +455,7 @@ export async function copyItems(req: CopyRequest, hooks: CopyHooks): Promise<Cop
     if (isDir(p.top)) result.targets.push(p.dst)
     if (incomplete.has(i)) continue
     result.copied++
+    rs.done.add(p.top.path)
     if (move) {
       try {
         await source.fs.delete([p.top.path])
@@ -387,6 +471,8 @@ export async function copyItems(req: CopyRequest, hooks: CopyHooks): Promise<Cop
 /**
  * Streams one file to `<dst>.wbpart`, then renames it over `dst` and restores the mtime.
  * A failed or cancelled copy never leaves a half-written file under the real name.
+ * With `resume`, an existing `.wbpart` is continued from its size, and a pause or an error
+ * keeps it for the next attempt (only an explicit cancel deletes it).
  */
 async function copyFile(
   from: FileSystem,
@@ -394,14 +480,21 @@ async function copyFile(
   to: FileSystem,
   dst: string,
   signal: AbortSignal | undefined,
+  resume: boolean,
   onBytes: (n: number) => void
 ): Promise<void> {
   const tmp = dst + PART_SUFFIX
   let read: Readable | undefined
   let write: Writable | undefined
   try {
-    read = await from.readStream(src.path)
-    write = await to.writeStream(tmp, 'w')
+    let start = 0
+    if (resume) {
+      const part = await statOrNull(to, tmp)
+      if (part && part.type === 'file' && part.size > 0 && part.size <= src.size) start = part.size
+    }
+    read = await from.readStream(src.path, start)
+    write = start > 0 ? await to.writeStream(tmp, 'r+', start) : await to.writeStream(tmp, 'w')
+    if (start > 0) onBytes(start)
     // errors surface through pipeline; this only waits for the remote handle to be closed
     const closed = once(write, 'close').catch(() => undefined)
     read.on('data', (chunk: Buffer) => onBytes(chunk.length))
@@ -410,7 +503,8 @@ async function copyFile(
   } catch (e) {
     read?.destroy()
     write?.destroy()
-    await to.delete([tmp]).catch(() => undefined)
+    const keep = resume && (!signal?.aborted || signal.reason === PAUSE_REASON)
+    if (!keep) await to.delete([tmp]).catch(() => undefined)
     if (signal?.aborted) throw new CopyCancelledError()
     throw e
   }

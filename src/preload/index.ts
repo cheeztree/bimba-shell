@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import { EVENT_CHANNELS, INVOKE_CHANNELS, SEND_CHANNELS, type WorkbenchApi } from '@shared/ipc'
 
 const invokeAllowed = new Set<string>(INVOKE_CHANNELS)
@@ -21,6 +21,10 @@ const api: WorkbenchApi = {
     return () => {
       ipcRenderer.removeListener(channel, wrapped)
     }
+  },
+  pathForFile(file) {
+    // Real path of a file dropped from Explorer ('' for files that don't come from disk).
+    return webUtils.getPathForFile(file)
   }
 }
 

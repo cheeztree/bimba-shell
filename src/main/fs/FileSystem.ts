@@ -17,7 +17,7 @@ export interface FileSystem {
   /** Stream for reading a file (follows links). */
   readStream(path: string, start?: number): Promise<Readable>
   /** Stream for writing a file; 'wx' fails if it exists. Resolve the write by waiting for 'close'. */
-  writeStream(path: string, flags: 'w' | 'wx' | 'a'): Promise<Writable>
+  writeStream(path: string, flags: 'w' | 'wx' | 'r+', start?: number): Promise<Writable>
   /** Sets the modification time (ms since epoch). */
   setMtime(path: string, mtime: number): Promise<void>
 }

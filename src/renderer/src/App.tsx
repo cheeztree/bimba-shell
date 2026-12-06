@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { ConnectOptions, SessionId, SessionStatus, ViewMode } from '@shared/ipc'
 import { ConnectDialog } from './components/ConnectDialog'
 import { PromptHost } from './components/PromptHost'
-import { OperationsToast } from './components/OperationsToast'
+import { QueuePanel } from './components/QueuePanel'
 import { SessionView } from './components/SessionView'
 import { loadSettings } from './state/settings'
 
@@ -144,7 +144,7 @@ export function App(): React.JSX.Element {
 
       <div className="workspace">
         {tabs.map((t) => (
-          <div key={t.key} className="tab-pane" hidden={t.key !== active}>
+          <div key={t.key} className="tab-pane" data-session={t.sessionId} hidden={t.key !== active}>
             <SessionView
               sessionId={t.sessionId}
               hostId={t.hostId}
@@ -169,7 +169,7 @@ export function App(): React.JSX.Element {
           onCancel={tabs.length ? () => setShowConnect(false) : undefined}
         />
       )}
-      <OperationsToast />
+      <QueuePanel />
       <PromptHost />
     </div>
   )

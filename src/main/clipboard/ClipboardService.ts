@@ -6,26 +6,26 @@
 //  - remote files are written as text (their paths) plus a private marker format;
 //  - files copied in Explorer (CF_HDROP) are uploaded on Ctrl+V;
 //  - a path copied as text opens that folder on Ctrl+V.
-// The marker tells "still our copy" apart from "someone copied something else since".
+// The clipboard sequence number and the marker tell "still our copy" apart from "someone copied
+// something else since". Pastes become items of the transfer queue.
 // Remote -> Explorer (MVP): the remote files are first downloaded to a temp folder inside the portable
 // data folder, then offered to Explorer as CF_HDROP. Virtual files (CFSTR_FILEDESCRIPTOR) come later.
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
-import type { ClipboardStatus, ConflictSide, FsRef, OperationProgress, PasteOutcome, PromptAnswer } from '@shared/ipc'
+import type { ClipboardStatus, FsRef, PasteOutcome } from '@shared/ipc'
 import { parseClipboardPath } from '@shared/clipboard'
-import { copyItems, CopyCancelledError, type ConflictQuestion, type ConflictReply, type CopyProgress, type Endpoint } from '../transfer/CopyEngine'
+import type { Endpoint } from '../transfer/CopyEngine'
+import type { TransferQueue } from '../transfer/TransferQueue'
 import type { NativeClipboard } from './nativeClipboard'
 
 export interface ClipboardDeps {
   native: NativeClipboard
   readText(): string | Promise<string>
   writeText(text: string): void
-  /** Endpoint for a file system; throws if the session is gone. */
+  /** Browsing endpoint for a file system (used to size remote copies before staging). */
   endpoint(ref: FsRef): Endpoint
-  label(ref: FsRef): string
-  askConflict(req: { name: string; source: ConflictSide; target: ConflictSide; sourceLabel: string; targetLabel: string }): Promise<PromptAnswer>
-  emitProgress(p: OperationProgress): void
+  queue: TransferQueue
   /** Folder for remote files staged for Explorer (inside the data folder: the app is portable). */
   stagingDir: string
 }
@@ -47,21 +47,8 @@ interface InternalClip {
 export const AUTO_STAGE_MAX_BYTES = 100 * 1024 * 1024
 const AUTO_STAGE_MAX_ENTRIES = 5000
 
-const sameRef = (a: FsRef, b: FsRef): boolean => a.kind === b.kind && (a.kind === 'local' || a.sessionId === (b as { sessionId: string }).sessionId)
-const parentOf = (ref: FsRef, p: string): string => {
-  if (ref.kind === 'remote') {
-    const i = p.replace(/\/+$/, '').lastIndexOf('/')
-    return i <= 0 ? '/' : p.slice(0, i)
-  }
-  const t = p.replace(/[\\/]+$/, '')
-  const i = Math.max(t.lastIndexOf('\\'), t.lastIndexOf('/'))
-  const d = i < 0 ? t : t.slice(0, i)
-  return /^[a-zA-Z]:$/.test(d) ? d + '\\' : d
-}
-
 export class ClipboardService {
   private clip: InternalClip | null = null
-  private ops = new Map<string, AbortController>()
 
   constructor(private readonly deps: ClipboardDeps) {}
 
@@ -116,30 +103,19 @@ export class ClipboardService {
       if (parsed) return { kind: 'navigate', target: parsed.kind, path: parsed.path }
       return { kind: 'empty' }
     }
-    const srcRef: FsRef = src.kind === 'internal' ? src.clip.ref : { kind: 'local' }
+    const source: FsRef = src.kind === 'internal' ? src.clip.ref : { kind: 'local' }
     const paths = src.kind === 'internal' ? src.clip.paths : src.files
     const move = src.kind === 'internal' ? src.clip.move : src.move
-    const refresh = [{ ref: destRef, path: destDir }]
-    if (move) {
-      for (const p of new Set(paths.map((x) => parentOf(srcRef, x)))) if (!sameRef(srcRef, destRef) || p !== destDir) refresh.push({ ref: srcRef, path: p })
-    }
-
-    const title = `${move ? 'Spostamento' : 'Copia'} di ${paths.length === 1 ? `"${paths[0].split(/[\\/]/).pop()}"` : `${paths.length} elementi`}`
-    const r = await this.run(title, async (signal, progress) =>
-      copyItems(
-        { source: this.deps.endpoint(srcRef), paths, target: this.deps.endpoint(destRef), destDir, move },
-        { signal, onProgress: progress, onConflict: (q) => this.conflict(q, srcRef, destRef) }
-      )
-    )
-    if (r === 'cancelled') return { kind: 'cancelled', refresh }
-    // After a cut, the source is gone: the clipboard must not paste it again.
-    if (move && src.kind === 'internal' && this.clip === src.clip) this.clip = null
-    return { kind: 'done', copied: r.copied, skipped: r.skipped, errors: r.errors, refresh }
+    // After a cut the source will be gone: the clipboard must not paste it a second time.
+    if (move && src.kind === 'internal') this.clip = null
+    const { id } = this.deps.queue.add({ source, paths, target: destRef, destDir, move })
+    return { kind: 'queued', jobId: id }
   }
 
   /**
-   * Remote -> Explorer: downloads the copied remote files to the staging folder and puts them on the
-   * Windows clipboard as CF_HDROP. `auto` = triggered by the window losing focus: only small copies.
+   * Remote -> Explorer: downloads the copied remote files to the staging folder (as a queue item) and
+   * puts them on the Windows clipboard as CF_HDROP. `auto` = the window lost focus: only small copies.
+   * Resolves when the files are ready (or it was not possible / not needed).
    */
   async prepareExplorer(auto: boolean): Promise<void> {
     const clip = this.clip
@@ -148,26 +124,37 @@ export class ClipboardService {
       if (clip.autoChecked) return
       clip.autoChecked = true
     }
-    if (this.deps.native.readMarker() !== clip.marker) return // user copied something else meanwhile
-    const source = this.deps.endpoint(clip.ref)
-    if (auto && !(await this.smallEnough(source, clip.paths))) return
+    if (!this.stillOurs(clip)) return // user copied something else meanwhile
+    if (auto && !(await this.smallEnough(this.deps.endpoint(clip.ref), clip.paths))) return
 
     const dir = join(this.deps.stagingDir, clip.marker)
     await fs.mkdir(dir, { recursive: true })
-    const r = await this.run('Preparazione per Esplora file', (signal, progress) =>
-      copyItems(
-        { source, paths: clip.paths, target: this.deps.endpoint({ kind: 'local' }), destDir: dir, move: false },
-        { signal, onProgress: progress, onConflict: async () => ({ action: 'overwrite', applyToAll: true }) }
-      )
+    const { done } = this.deps.queue.add(
+      { source: clip.ref, paths: clip.paths, target: { kind: 'local' }, destDir: dir, move: false },
+      {
+        title: 'Preparazione per Esplora file',
+        conflict: 'overwrite',
+        onDone: async () => {
+          if (this.clip !== clip || !this.stillOurs(clip)) return
+          const names = await fs.readdir(dir)
+          if (this.deps.native.writeFiles(names.map((n) => join(dir, n)), false, clip.marker)) {
+            clip.staged = true
+            clip.seq = this.deps.native.sequence()
+          } else {
+            throw new Error(`Windows non permette di scrivere negli appunti (${this.deps.native.lastError ?? 'errore sconosciuto'})`)
+          }
+        }
+      }
     )
-    if (r === 'cancelled' || this.clip !== clip) return
-    if (r.errors.length) throw new Error(`Download non completo: ${r.errors[0].message}`)
-    if (this.deps.native.readMarker() !== clip.marker) return
-    const names = await fs.readdir(dir)
-    if (this.deps.native.writeFiles(names.map((n) => join(dir, n)), false, clip.marker)) {
-      clip.staged = true
-      clip.seq = this.deps.native.sequence()
-    }
+    await done
+  }
+
+  private stillOurs(clip: InternalClip): boolean {
+    const { native } = this.deps
+    const seq = native.sequence()
+    if (seq !== undefined && seq === clip.seq) return true
+    const marker = native.readMarker()
+    return marker === undefined || marker === clip.marker
   }
 
   private async smallEnough(source: Endpoint, paths: string[]): Promise<boolean> {
@@ -198,57 +185,6 @@ export class ClipboardService {
       return true
     } catch {
       return false
-    }
-  }
-
-  cancel(opId: string): void {
-    this.ops.get(opId)?.abort()
-  }
-
-  private async conflict(q: ConflictQuestion, srcRef: FsRef, destRef: FsRef): Promise<ConflictReply> {
-    const a = await this.deps.askConflict({
-      name: q.name,
-      source: q.source,
-      target: q.target,
-      sourceLabel: this.deps.label(srcRef),
-      targetLabel: this.deps.label(destRef)
-    })
-    return a && a.kind === 'conflict' ? { action: a.action, applyToAll: a.applyToAll } : null
-  }
-
-  /** Runs an operation with progress events and cancellation. */
-  private async run<T>(title: string, fn: (signal: AbortSignal, progress: (p: CopyProgress) => void) => Promise<T>): Promise<T | 'cancelled'> {
-    const opId = randomUUID()
-    const ac = new AbortController()
-    this.ops.set(opId, ac)
-    const started = Date.now()
-    let last: CopyProgress = { bytesDone: 0, bytesTotal: 0, filesDone: 0, filesTotal: 0 }
-    let speed = 0
-    let sample = { t: started, bytes: 0 }
-    const send = (state: OperationProgress['state'], error?: string): void =>
-      this.deps.emitProgress({ opId, title, state, speed, error, ...last })
-    try {
-      const result = await fn(ac.signal, (p) => {
-        const now = Date.now()
-        if (now - sample.t >= 250) {
-          const inst = ((p.bytesDone - sample.bytes) * 1000) / (now - sample.t)
-          speed = speed ? speed * 0.7 + inst * 0.3 : inst
-          sample = { t: now, bytes: p.bytesDone }
-        }
-        last = p
-        send('running')
-      })
-      send('done')
-      return result
-    } catch (e) {
-      if (e instanceof CopyCancelledError || ac.signal.aborted) {
-        send('cancelled')
-        return 'cancelled'
-      }
-      send('error', (e as Error).message)
-      throw e
-    } finally {
-      this.ops.delete(opId)
     }
   }
 }

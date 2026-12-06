@@ -20,6 +20,12 @@ const COLUMNS: Record<ColumnId, { label: string; width: string; align?: 'right' 
 }
 const ALL_COLUMNS: ColumnId[] = ['name', 'size', 'type', 'mtime', 'perms', 'owner']
 
+/** Remote files dragged between panels (local files go through Windows: see onRowDragStart). */
+const DRAG_MIME = 'application/x-sshwb'
+let internalDrag: { ref: FsRef; paths: string[] } | null = null
+const sameRef = (a: FsRef, b: FsRef): boolean =>
+  a.kind === b.kind && (a.kind === 'local' || (b.kind === 'remote' && a.sessionId === b.sessionId))
+
 type SortDir = 1 | -1
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
@@ -284,12 +290,8 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
           setOpError(`Gli appunti contengono un percorso ${r.target === 'local' ? 'locale' : 'remoto'}: ${to}`)
         }
       } else {
-        r.refresh.forEach((x) => invalidate(x.ref, x.path))
-        if (r.kind === 'done') {
-          setCut(null)
-          if (r.errors.length) setOpError(`${r.errors.length} non copiati. ${r.errors[0].path}: ${r.errors[0].message}`)
-          else flash(`Incollati: ${r.copied}${r.skipped ? `, saltati: ${r.skipped}` : ''}`)
-        }
+        setCut(null)
+        flash('Aggiunto alla coda trasferimenti')
       }
     } catch (err) {
       invalidate(fsRef, dir)
@@ -388,9 +390,15 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
       }
       return
     }
+    pendingSingle.current = null
     if (e.shiftKey) focusRow(i, true)
     else if (e.ctrlKey || e.metaKey) {
       if (r.name !== '..') toggleSel(r.name)
+      setFocusName(r.name)
+      setAnchorName(r.name)
+    } else if (selected.has(r.name) && selected.size > 1) {
+      // Keep the selection so it can be dragged; a plain click (no drag) narrows it on mouseup.
+      pendingSingle.current = r.name
       setFocusName(r.name)
       setAnchorName(r.name)
     } else {
@@ -398,6 +406,93 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
       setFocusName(r.name)
       setAnchorName(r.name)
     }
+  }
+
+  // ---- drag & drop ----
+  const pendingSingle = useRef<string | null>(null)
+  const [dropTarget, setDropTarget] = useState<{ dir: string; row: string | null } | null>(null)
+
+  const onRowClick = (name: string): void => {
+    if (pendingSingle.current === name) setSelected(new Set([name]))
+    pendingSingle.current = null
+  }
+
+  const onRowDragStart = (e: React.DragEvent, r: FileEntry): void => {
+    pendingSingle.current = null
+    if (r.name === '..') return e.preventDefault()
+    const entries = selected.has(r.name) ? selectedEntries() : [r]
+    if (!selected.has(r.name)) setSelected(new Set([r.name]))
+    const paths = entries.map((x) => x.path)
+    if (fsRef.kind === 'local') {
+      // Real OS drag: Explorer and our own panels (as 'Files') can both take it.
+      e.preventDefault()
+      window.workbench.send('drag:start', paths)
+      return
+    }
+    internalDrag = { ref: fsRef, paths }
+    e.dataTransfer.effectAllowed = 'copyMove'
+    e.dataTransfer.setData(DRAG_MIME, JSON.stringify(internalDrag))
+    e.dataTransfer.setData('text/plain', paths.join('\n'))
+  }
+
+  /** Folder a drop at this point would land in, or null if this drag can't be dropped here. */
+  const dropAt = (e: React.DragEvent): { dir: string; row: string | null } | null => {
+    const types = e.dataTransfer.types
+    const internal = types.includes(DRAG_MIME)
+    if (!internal && !types.includes('Files')) return null
+    const dir = listing?.path ?? path
+    if (fsRef.kind === 'local' && dir === '') return null // drives list
+    const dragged = internal ? internalDrag : null
+    const rowEl = (e.target as Element).closest?.('.fp-row') as HTMLElement | null
+    const row = rowEl ? rows.find((x) => x.name === rowEl.dataset.name) : undefined
+    if (row && isDirLike(row) && !(dragged && sameRef(dragged.ref, fsRef) && dragged.paths.includes(row.path))) {
+      return { dir: row.path, row: row.name }
+    }
+    return { dir, row: null }
+  }
+
+  const onListDragOver = (e: React.DragEvent): void => {
+    const t = dropAt(e)
+    if (!t) return
+    e.preventDefault()
+    // Files from Windows are always accepted as copy: answering "move" would make Explorer
+    // delete the originals on its own while the queue is still copying. Shift-move is done by the queue.
+    e.dataTransfer.dropEffect = e.dataTransfer.types.includes(DRAG_MIME) && e.shiftKey ? 'move' : 'copy'
+    if (t.dir !== dropTarget?.dir || t.row !== dropTarget?.row) setDropTarget(t)
+  }
+
+  const onListDragLeave = (e: React.DragEvent): void => {
+    if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDropTarget(null)
+  }
+
+  const onListDrop = (e: React.DragEvent): void => {
+    const t = dropAt(e)
+    setDropTarget(null)
+    if (!t) return
+    e.preventDefault()
+    let source: FsRef
+    let paths: string[]
+    const raw = e.dataTransfer.getData(DRAG_MIME)
+    if (raw) {
+      const d = JSON.parse(raw) as { ref: FsRef; paths: string[] }
+      source = d.ref
+      paths = d.paths
+    } else {
+      source = { kind: 'local' }
+      paths = Array.from(e.dataTransfer.files)
+        .map((f) => window.workbench.pathForFile(f))
+        .filter(Boolean)
+    }
+    internalDrag = null
+    if (!paths.length) return
+    const srcSep = sepOf(source)
+    if (sameRef(source, fsRef) && paths.every((p) => parentPath(srcSep, p) === t.dir)) return // dropped where it already is
+    onActivate()
+    setOpError(null)
+    void window.workbench.invoke('queue:add', { source, paths, target: fsRef, destDir: t.dir, move: e.shiftKey }).then(
+      () => flash(`${e.shiftKey ? 'Spostamento' : 'Copia'} aggiunto alla coda trasferimenti`),
+      (err) => setOpError(errMsg(err))
+    )
   }
 
   const rowMenu = (e: React.MouseEvent): void => {
@@ -448,7 +543,7 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
   const myBookmarks = settings.bookmarks.filter((b) => b.scope === bookmarkScope)
 
   return (
-    <div ref={rootRef} className={`file-panel ${active ? 'active' : ''}`} onMouseDown={onActivate}>
+    <div ref={rootRef} className={`file-panel ${active ? 'active' : ''} ${dropTarget && !dropTarget.row ? 'drop-target' : ''}`} onMouseDown={onActivate}>
       <div className="fp-head">
         <span className="fp-title">{props.title}</span>
         {props.subtitle && <span className="fp-sub">{props.subtitle}</span>}
@@ -533,6 +628,9 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
         aria-label={`${props.title} ${shownPath}`}
         onKeyDown={onKeyDown}
         onContextMenu={rowMenu}
+        onDragOver={onListDragOver}
+        onDragLeave={onListDragLeave}
+        onDrop={onListDrop}
       >
         {!listing && loading && <div className="fp-empty">Caricamento…</div>}
         {!listing && error && <div className="fp-empty error-text">{error}</div>}
@@ -545,8 +643,13 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
             return (
               <div
                 key={r.name}
-                className={`fp-row ${isSel ? 'sel' : ''} ${isFocus && active ? 'focus' : ''} ${r.hidden ? 'hidden-file' : ''} ${cut && cut.dir === shownPath && cut.names.has(r.name) ? 'cut' : ''}`}
+                className={`fp-row ${isSel ? 'sel' : ''} ${isFocus && active ? 'focus' : ''} ${r.hidden ? 'hidden-file' : ''} ${cut && cut.dir === shownPath && cut.names.has(r.name) ? 'cut' : ''} ${dropTarget?.row === r.name ? 'drop-row' : ''}`}
                 style={{ transform: `translateY(${v.start}px)`, gridTemplateColumns: grid }}
+                data-name={r.name}
+                draggable={r.name !== '..' && renaming !== r.name}
+                onDragStart={(e) => onRowDragStart(e, r)}
+                onDragEnd={() => (internalDrag = null)}
+                onClick={() => onRowClick(r.name)}
                 onMouseDown={(e) => onRowMouseDown(e, v.index)}
                 onDoubleClick={() => open(r)}
                 title={r.linkTarget ? `→ ${r.linkTarget}` : undefined}

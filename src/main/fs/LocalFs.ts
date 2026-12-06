@@ -118,8 +118,8 @@ export class LocalFs implements FileSystem {
     return createReadStream(path, { start, highWaterMark: 256 * 1024 })
   }
 
-  async writeStream(path: string, flags: 'w' | 'wx' | 'a'): Promise<Writable> {
-    return createWriteStream(path, { flags })
+  async writeStream(path: string, flags: 'w' | 'wx' | 'r+', start?: number): Promise<Writable> {
+    return createWriteStream(path, { flags, start })
   }
 
   async setMtime(path: string, mtime: number): Promise<void> {

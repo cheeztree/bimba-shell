@@ -4,6 +4,7 @@ import type { KnownHostsStore } from './ssh/hostKeys'
 import { SshConnection, type Prompter, type ShellHandle } from './ssh/SshConnection'
 import { RemoteFs } from './fs/RemoteFs'
 import { hostId } from './ssh/hostKeys'
+import { SftpPool, type SftpLease } from './transfer/SftpPool'
 
 type Emit = <K extends keyof EventChannels>(channel: K, payload: EventChannels[K]) => void
 
@@ -11,6 +12,8 @@ interface Session {
   conn: SshConnection
   fs: RemoteFs
   hostId: string
+  /** SFTP connections reserved for the transfer queue. */
+  pool: SftpPool
   shell?: ShellHandle
   /** Terminal output is coalesced per tick to keep IPC traffic low under heavy output. */
   pending: string
@@ -28,15 +31,27 @@ export class SessionManager {
 
   async connect(opts: ConnectOptions): Promise<SessionId> {
     const sessionId = randomUUID()
-    const conn = await SshConnection.connect(opts, { knownHosts: this.knownHosts, prompt: this.prompt })
+    // Remember what the user typed (memory only, never on disk) so the transfer pool can open
+    // more connections without asking again. One-time codes (keyboard-interactive) are not kept.
+    const secrets: { password?: string; passphrase?: string } = {}
+    const recording: Prompter = async (req) => {
+      const a = await this.prompt(req)
+      if (a?.kind === 'text' && req.kind === 'password') secrets.password = a.value
+      if (a?.kind === 'text' && req.kind === 'passphrase') secrets.passphrase = a.value
+      return a
+    }
+    const conn = await SshConnection.connect(opts, { knownHosts: this.knownHosts, prompt: recording })
+    const pool = new SftpPool(conn, this.dedicatedOpener(opts, secrets))
     this.sessions.set(sessionId, {
       conn,
       fs: new RemoteFs(() => conn.sftp()),
       hostId: `${opts.username}@${hostId(opts.host, opts.port)}`,
+      pool,
       pending: '',
       flushScheduled: false
     })
     conn.on('close', (reason) => {
+      pool.closeAll()
       this.sessions.delete(sessionId)
       this.emit('ssh:status', { sessionId, status: { state: 'closed', reason } })
     })
@@ -64,6 +79,26 @@ export class SessionManager {
 
   resize(sessionId: SessionId, cols: number, rows: number): void {
     if (cols > 0 && rows > 0) this.sessions.get(sessionId)?.shell?.resize(cols, rows)
+  }
+
+  /**
+   * How to open another connection for transfers with no prompts: same options plus the secrets the
+   * user already entered. Every prompt is answered "no" (so a changed host key or an OTP request
+   * makes it fail, and the pool falls back to channels on the main connection).
+   */
+  private dedicatedOpener(opts: ConnectOptions, secrets: { password?: string; passphrase?: string }): (() => Promise<SshConnection>) | null {
+    if (opts.auth.type === 'keyboard-interactive') return null
+    return () => {
+      const auth = { ...opts.auth }
+      if (auth.type === 'password') auth.password = auth.password ?? secrets.password
+      if (auth.type === 'key') auth.passphrase = auth.passphrase ?? secrets.passphrase
+      return SshConnection.connect({ ...opts, auth }, { knownHosts: this.knownHosts, prompt: async () => null })
+    }
+  }
+
+  /** A pooled SFTP connection for one transfer; give it back with release(). */
+  leaseTransfer(sessionId: SessionId): Promise<SftpLease> {
+    return this.require(sessionId).pool.lease()
   }
 
   disconnect(sessionId: SessionId): void {

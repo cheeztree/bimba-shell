@@ -190,6 +190,11 @@ export class SshConnection extends EventEmitter<{ close: [reason?: string] }> {
     return this.sftpChannel
   }
 
+  /** A new SFTP channel on this connection, separate from the browsing one (for transfers). */
+  openSftp(): Promise<SFTPWrapper> {
+    return new Promise((resolve, reject) => this.client.sftp((err, sftp) => (err ? reject(err) : resolve(sftp))))
+  }
+
   close(): void {
     this.client.end()
   }

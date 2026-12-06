@@ -173,9 +173,9 @@ export class RemoteFs implements FileSystem {
     return s.createReadStream(path, { start, highWaterMark: 256 * 1024 }) as unknown as Readable
   }
 
-  async writeStream(path: string, flags: 'w' | 'wx' | 'a'): Promise<Writable> {
+  async writeStream(path: string, flags: 'w' | 'wx' | 'r+', start?: number): Promise<Writable> {
     const s = await this.sftp()
-    return s.createWriteStream(path, { flags, highWaterMark: 256 * 1024 }) as unknown as Writable
+    return s.createWriteStream(path, { flags, start, highWaterMark: 256 * 1024 }) as unknown as Writable
   }
 
   async setMtime(path: string, mtime: number): Promise<void> {
