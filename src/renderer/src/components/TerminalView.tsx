@@ -64,17 +64,35 @@ export function TerminalView({ sessionId, active, closed, onCwd }: Props): React
       if (p.sessionId === sessionId) term.write(`\r\n\x1b[90m[sessione terminata${p.code != null ? `, codice ${p.code}` : ''}]\x1b[0m\r\n`)
     })
 
+    // Clipboard goes through the main process (navigator.clipboard can fail silently in the sandbox).
+    const copy = (text: string): void => void window.workbench.invoke('clip:writeText', text).catch(() => undefined)
+    const pasteClipboard = (): void =>
+      void window.workbench.invoke('clip:readText').then(
+        (t) => t && term.paste(t),
+        () => undefined
+      )
+
+    // Selecting text copies it, like MobaXterm/PuTTY (after the mouse is released, not at every move).
+    let selTimer: ReturnType<typeof setTimeout> | undefined
+    const selSub = term.onSelectionChange(() => {
+      clearTimeout(selTimer)
+      selTimer = setTimeout(() => {
+        const sel = term.getSelection()
+        if (sel) copy(sel)
+      }, 150)
+    })
+
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== 'keydown') return true
       const k = e.key.toLowerCase()
       if (e.ctrlKey && e.shiftKey) {
         if (k === 'c') {
           const sel = term.getSelection()
-          if (sel) void navigator.clipboard.writeText(sel)
+          if (sel) copy(sel)
           return false
         }
         if (k === 'v') {
-          void navigator.clipboard.readText().then((t) => term.paste(t))
+          pasteClipboard()
           return false
         }
         if (k === 'f') {
@@ -89,16 +107,33 @@ export function TerminalView({ sessionId, active, closed, onCwd }: Props): React
       return true
     })
 
-    // Right click pastes, like PuTTY/MobaXterm.
+    // Right click (and middle click) paste, like PuTTY/MobaXterm. With text selected, that text is
+    // pasted directly (it's also on the clipboard already), so "select a command, right click" runs it again.
+    const pasteHere = (): void => {
+      const sel = term.getSelection()
+      term.focus()
+      if (sel) {
+        copy(sel)
+        term.clearSelection()
+        term.paste(sel)
+      } else pasteClipboard()
+    }
     const onContext = (e: MouseEvent): void => {
       e.preventDefault()
-      const sel = term.getSelection()
-      if (sel) {
-        void navigator.clipboard.writeText(sel)
-        term.clearSelection()
-      } else void navigator.clipboard.readText().then((t) => term.paste(t))
+      pasteHere()
+    }
+    const onAux = (e: MouseEvent): void => {
+      if (e.button !== 1) return
+      e.preventDefault()
+      pasteHere()
+    }
+    // Chromium would start auto-scroll on a middle press.
+    const onMiddleDown = (e: MouseEvent): void => {
+      if (e.button === 1) e.preventDefault()
     }
     hostRef.current!.addEventListener('contextmenu', onContext)
+    hostRef.current!.addEventListener('auxclick', onAux)
+    hostRef.current!.addEventListener('mousedown', onMiddleDown)
 
     const dataSub = term.onData((d) => window.workbench.send('term:write', sessionId, d))
     const resizeSub = term.onResize(({ cols, rows }) => window.workbench.send('term:resize', sessionId, cols, rows))
@@ -117,6 +152,10 @@ export function TerminalView({ sessionId, active, closed, onCwd }: Props): React
       ro.disconnect()
       osc7.dispose()
       host.removeEventListener('contextmenu', onContext)
+      host.removeEventListener('auxclick', onAux)
+      host.removeEventListener('mousedown', onMiddleDown)
+      clearTimeout(selTimer)
+      selSub.dispose()
       offData()
       offExit()
       dataSub.dispose()
