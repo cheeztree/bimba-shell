@@ -5,6 +5,8 @@ import { ContextMenu, type MenuItem } from './ContextMenu'
 import { FilePanel } from './files/FilePanel'
 import { Splitter } from './Splitter'
 import { TerminalView } from './TerminalView'
+import { SyncDialog } from './files/SyncDialog'
+import { dismissWatch, useSyncWatches } from '../state/sync'
 
 interface Props {
   sessionId: SessionId
@@ -137,6 +139,14 @@ function FilesView({ sessionId, hostId, active }: { sessionId: SessionId; hostId
     remote: null
   })
   const areaRef = useRef<HTMLDivElement>(null)
+  const [syncMode, setSyncMode] = useState<'sync' | 'watch' | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const watches = useSyncWatches().filter((w) => w.sessionId === sessionId)
+  useEffect(() => {
+    if (!notice) return
+    const t = setTimeout(() => setNotice(null), 5000)
+    return () => clearTimeout(t)
+  }, [notice])
 
   useEffect(() => {
     void window.workbench.invoke('fs:home', { kind: 'local' }).then(setLocalHome, () => setLocalHome(''))
@@ -224,6 +234,13 @@ function FilesView({ sessionId, hostId, active }: { sessionId: SessionId; hostId
             ⇄ Scambia pannelli
           </button>
         )}
+        <button onClick={() => setSyncMode('sync')} disabled={localHome === null} title="Confronta una cartella del PC con una del server e trasferisci le differenze">
+          ⇅ Sincronizza…
+        </button>
+        <button onClick={() => setSyncMode('watch')} disabled={localHome === null} title="Carica sul server ogni file salvato in una cartella del PC">
+          ⟳ Mantieni aggiornato…
+        </button>
+        {notice && <span className="files-notice">{notice}</span>}
         <span className="spacer" />
         <label className="toggle">
           <input type="checkbox" checked={layout.showHidden} onChange={(e) => updateLayout({ showHidden: e.target.checked })} />
@@ -234,6 +251,26 @@ function FilesView({ sessionId, hostId, active }: { sessionId: SessionId; hostId
           {commander ? 'F5 copia · F6 sposta · ' : ''}F2 rinomina · F7 nuova cartella · F8 elimina · Ctrl+C/X/V appunti{commander ? ' · Tab cambia pannello' : ''}
         </span>
       </div>
+      {watches.map((w) => (
+        <div key={w.id} className={`watch-bar ${w.state}`} role="status">
+          <span className="watch-dot" aria-hidden />
+          <span className="watch-text" title={`${w.localRoot} → ${w.remoteRoot}`}>
+            {w.state === 'watching' ? 'Mantiene aggiornato' : 'Fermato'} <b>{w.localRoot}</b> → <b>{w.remoteRoot}</b>
+            {' · '}
+            {w.uploads} {w.uploads === 1 ? 'caricamento' : 'caricamenti'}
+            {w.deleteExtra ? ` · ${w.deletes} eliminati` : ''}
+            {w.lastFile ? ` · ultimo: ${w.lastFile}` : ''}
+          </span>
+          {w.error && <span className="watch-error">{w.error}</span>}
+          {w.state === 'watching' ? (
+            <button onClick={() => void window.workbench.invoke('sync:watchStop', w.id)}>■ Ferma</button>
+          ) : (
+            <button className="icon" aria-label="Chiudi" onClick={() => dismissWatch(w.id)}>
+              ×
+            </button>
+          )}
+        </div>
+      ))}
       <div ref={areaRef} className="files-panels">
         {commander ? (
           <>
@@ -258,6 +295,17 @@ function FilesView({ sessionId, hostId, active }: { sessionId: SessionId; hostId
           </div>
         )}
       </div>
+      {syncMode && localHome !== null && (
+        <SyncDialog
+          mode={syncMode}
+          sessionId={sessionId}
+          hostId={hostId}
+          localPath={paths.local || localHome}
+          remotePath={paths.remote}
+          onClose={() => setSyncMode(null)}
+          onDone={setNotice}
+        />
+      )}
     </div>
   )
 }

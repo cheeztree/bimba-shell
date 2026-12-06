@@ -1227,3 +1227,37 @@ button.primary.danger { background: var(--danger); border-color: var(--danger); 
 .sr-size { text-align: right; color: var(--fg-dim); }
 .sr-date { color: var(--fg-dim); }
 .sr-status { font-size: 12px; color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* folder sync */
+.sync-dialog { width: 640px; }
+.sync-dialog .mono, input.mono { font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12px; }
+.sync-dir { display: flex; }
+.sync-dir button { flex: 1; }
+.sync-busy { margin-right: auto; align-self: center; }
+.error.pre { white-space: pre-wrap; }
+.sync-preview { width: min(920px, calc(100vw - 40px)); height: min(640px, calc(100vh - 40px)); }
+.sync-roots { font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-list { flex: 1; min-height: 120px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+.modal label.sync-row { display: grid; grid-template-columns: 18px 18px minmax(160px, 1.5fr) 1fr 1.1fr 1.1fr; align-items: center; gap: 8px; padding: 3px 10px; font-size: 12px; color: var(--fg); flex-direction: row; }
+.sync-row:hover { background: #23262b; }
+.sync-row.off { opacity: 0.45; }
+.sync-row input { margin: 0; }
+.sync-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-icon { font-weight: 700; text-align: center; }
+.k-upload .sync-icon { color: #58a6ff; }
+.k-download .sync-icon { color: #3fb950; }
+.k-delete-remote .sync-icon, .k-delete-local .sync-icon { color: var(--danger); }
+.k-conflict .sync-icon { color: #d29922; }
+.sync-why, .sync-side { color: var(--fg-dim); }
+.sync-summary { font-size: 12px; }
+.sync-warn { font-size: 12px; color: var(--danger); }
+.files-notice { font-size: 12px; color: var(--ok, #3fb950); margin-left: 6px; }
+.watch-bar { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 12px; background: #1d2a1f; border-bottom: 1px solid var(--border); }
+.watch-bar.stopped, .watch-bar.error { background: #2a1f1d; }
+.watch-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok, #3fb950); flex: none; animation: rec-blink 2s steps(2, start) infinite; }
+.watch-bar.stopped .watch-dot, .watch-bar.error .watch-dot { background: var(--danger); animation: none; }
+.watch-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.watch-text b { font-weight: 600; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 11px; }
+.watch-error { color: var(--danger); max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.watch-bar button { padding: 2px 8px; }
+.files-notice { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

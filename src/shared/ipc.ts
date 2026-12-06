@@ -1,6 +1,7 @@
 import type { Macro, MacroInput } from './macros'
 import type { Tunnel, TunnelInput, TunnelState } from './tunnels'
 import type { SearchQuery, SearchUpdate } from './search'
+import type { SyncAction, SyncExecuteResult, SyncOptions, SyncWatch } from './sync'
 // Typed IPC contract shared by main, preload and renderer.
 // Only channels listed here can cross the context bridge.
 
@@ -417,6 +418,13 @@ export interface InvokeChannels {
   /** Starts a file search; results arrive as 'search:update' events with this id. */
   'search:start': (ref: FsRef, query: SearchQuery) => string
   'search:cancel': (id: string) => void
+  /** Compare a local and a remote folder (nothing changes). */
+  'sync:compare': (sessionId: SessionId, opts: SyncOptions) => SyncAction[]
+  /** Run the chosen actions: deletions now, copies through the transfer queue. */
+  'sync:execute': (sessionId: SessionId, opts: SyncOptions, actions: SyncAction[]) => SyncExecuteResult
+  'sync:watchStart': (sessionId: SessionId, opts: SyncOptions) => SyncWatch
+  'sync:watchStop': (id: string) => void
+  'sync:watchList': () => SyncWatch[]
 }
 
 /** Fire-and-forget channels renderer -> main (ipcRenderer.send). */
@@ -439,6 +447,7 @@ export interface EventChannels {
   'edit:removed': { id: string }
   'tunnel:update': TunnelState
   'search:update': SearchUpdate
+  'sync:watch': SyncWatch
 }
 
 export const INVOKE_CHANNELS = [
@@ -453,10 +462,11 @@ export const INVOKE_CHANNELS = [
   'edit:open', 'edit:openLocal', 'edit:list', 'edit:action',
   'macro:list', 'macro:save', 'macro:delete', 'macro:move',
   'tunnel:list', 'tunnel:save', 'tunnel:delete', 'tunnel:start', 'tunnel:stop', 'tunnel:autostart',
-  'search:start', 'search:cancel'
+  'search:start', 'search:cancel',
+  'sync:compare', 'sync:execute', 'sync:watchStart', 'sync:watchStop', 'sync:watchList'
 ] as const satisfies readonly (keyof InvokeChannels)[]
 export const SEND_CHANNELS = ['term:write', 'term:resize', 'drag:start'] as const satisfies readonly (keyof SendChannels)[]
-export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'queue:update', 'queue:removed', 'edit:update', 'edit:removed', 'tunnel:update', 'search:update'] as const satisfies readonly (keyof EventChannels)[]
+export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'queue:update', 'queue:removed', 'edit:update', 'edit:removed', 'tunnel:update', 'search:update', 'sync:watch'] as const satisfies readonly (keyof EventChannels)[]
 
 export interface WorkbenchApi {
   invoke<K extends keyof InvokeChannels>(

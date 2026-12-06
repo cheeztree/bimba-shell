@@ -23,6 +23,7 @@ import { EditorService } from './editor/EditorService'
 import { MacroStore } from './sessions/MacroStore'
 import { TunnelService } from './tunnels/TunnelService'
 import { SearchService } from './search/SearchService'
+import { SyncService } from './sync/SyncService'
 import { SshConnection, type Prompter } from './ssh/SshConnection'
 
 // Portable: everything (including Chromium's profile) lives in the data folder.
@@ -37,7 +38,10 @@ function emit<K extends keyof EventChannels>(channel: K, payload: EventChannels[
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload)
   if (channel === 'ssh:status') {
     const { sessionId, status } = payload as EventChannels['ssh:status']
-    if (status.state === 'closed' || status.state === 'error') editor.sessionClosed(sessionId)
+    if (status.state === 'closed' || status.state === 'error') {
+      editor.sessionClosed(sessionId)
+      sync.sessionClosed(sessionId)
+    }
   }
 }
 
@@ -77,6 +81,11 @@ const queue = new TransferQueue({
   emitRemoved: (ids) => emit('queue:removed', { ids })
 })
 void settings.get().then((s) => queue.setLimits(s.transfers))
+const sync = new SyncService({
+  fsFor,
+  transfer: (req, title) => void queue.add(req, { title, conflict: 'overwrite' }),
+  emitWatch: (w) => emit('sync:watch', w)
+})
 const native = loadNativeClipboard(addonCandidates(app.isPackaged ? process.resourcesPath : undefined, app.getAppPath()))
 const clip = new ClipboardService({
   native,
@@ -306,6 +315,11 @@ handle('macro:list', () => macros.list())
 handle('macro:save', (m) => macros.save(m))
 handle('macro:delete', (id) => macros.remove(id))
 handle('macro:move', (id, delta) => macros.move(id, delta))
+handle('sync:compare', (id, opts) => sync.compare(id, opts))
+handle('sync:execute', (id, opts, actions) => sync.execute(id, opts, actions))
+handle('sync:watchStart', (id, opts) => sync.startWatch(id, opts))
+handle('sync:watchStop', (id) => sync.stopWatch(id))
+handle('sync:watchList', () => sync.listWatches())
 handle('search:start', (ref, query) => search.start(ref, query))
 handle('search:cancel', (id) => search.cancel(id))
 handle('tunnel:list', () => tunnels.list())
@@ -378,6 +392,7 @@ app.on('window-all-closed', () => {
   sessions.disconnectAll()
   tunnels.stopAll()
   search.cancelAll()
+  sync.stopAll()
   editor.dispose()
   app.quit()
 })
