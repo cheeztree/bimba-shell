@@ -55,6 +55,16 @@ export type PromptRequest =
       sourceLabel: string
       targetLabel: string
     }
+  | {
+      id: string
+      kind: 'edit-conflict'
+      name: string
+      remotePath: string
+      host: string
+      /** The remote file as it is now, and as we last read or wrote it. */
+      remote: { size: number; mtime: number }
+      known: { size: number; mtime: number }
+    }
 
 export interface ConflictSide {
   path: string
@@ -149,10 +159,16 @@ export interface TransferSettings {
   tempName: boolean
 }
 
+export interface EditorSettings {
+  /** Executable of the external editor; empty = the program Windows associates with the file type. */
+  path: string
+}
+
 export interface Settings {
   layout: LayoutSettings
   bookmarks: Bookmark[]
   transfers: TransferSettings
+  editor: EditorSettings
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -171,7 +187,8 @@ export const DEFAULT_SETTINGS: Settings = {
     queueHeight: 220
   },
   bookmarks: [],
-  transfers: { maxParallel: 2, autoRetry: 3, tempName: true }
+  transfers: { maxParallel: 2, autoRetry: 3, tempName: true },
+  editor: { path: '' }
 }
 
 /** Result of Ctrl+V. */
@@ -224,6 +241,27 @@ export interface QueueItem {
   refresh: { ref: FsRef; path: string }[]
   /** How the remote side is reached: own SSH connection, or an extra channel on the main one. */
   via?: 'connection' | 'channel'
+}
+
+/** A remote file open in the external editor: every save is uploaded back. */
+export interface EditedFile {
+  id: string
+  sessionId: SessionId
+  /** "user@host:port" */
+  host: string
+  remotePath: string
+  name: string
+  localPath: string
+  /**
+   * watching = waiting for saves; uploading; error = last upload failed (retried at the next save or
+   * with "Carica ora"); closed = the session ended (the local copy is kept until the entry is removed).
+   */
+  state: 'opening' | 'watching' | 'uploading' | 'error' | 'closed'
+  uploads: number
+  lastUpload?: number
+  /** Saved locally but not on the server yet. */
+  pending: boolean
+  error?: string
 }
 
 export type QueueAction = 'pause' | 'resume' | 'cancel' | 'retry' | 'up' | 'down' | 'remove'
@@ -351,6 +389,13 @@ export interface InvokeChannels {
   'saved:connect': (id: string) => { sessionId: SessionId; title: string }
   'import:scan': () => ImportCandidate[]
   'import:apply': (items: ImportCandidate[]) => SavedState
+  /** Download a remote file, open it in the external editor and upload it at every save. */
+  'edit:open': (sessionId: SessionId, remotePath: string) => EditedFile
+  /** Open a local file in the external editor. */
+  'edit:openLocal': (path: string) => void
+  'edit:list': () => EditedFile[]
+  /** upload = upload now (retry); reopen = start the editor again; stop = stop following and delete the local copy. */
+  'edit:action': (id: string, action: 'upload' | 'reopen' | 'stop' | 'reveal') => void
 }
 
 /** Fire-and-forget channels renderer -> main (ipcRenderer.send). */
@@ -369,6 +414,8 @@ export interface EventChannels {
   'prompt:request': PromptRequest
   'queue:update': QueueItem
   'queue:removed': { ids: string[] }
+  'edit:update': EditedFile
+  'edit:removed': { id: string }
 }
 
 export const INVOKE_CHANNELS = [
@@ -379,10 +426,11 @@ export const INVOKE_CHANNELS = [
   'queue:add', 'queue:list', 'queue:action', 'queue:pauseAll', 'queue:clearFinished',
   'vault:status', 'vault:create', 'vault:unlock', 'vault:lock', 'vault:change', 'vault:forget', 'vault:reset',
   'saved:list', 'saved:save', 'saved:delete', 'saved:move', 'saved:duplicate', 'saved:folder', 'saved:connect',
-  'import:scan', 'import:apply'
+  'import:scan', 'import:apply',
+  'edit:open', 'edit:openLocal', 'edit:list', 'edit:action'
 ] as const satisfies readonly (keyof InvokeChannels)[]
 export const SEND_CHANNELS = ['term:write', 'term:resize', 'drag:start'] as const satisfies readonly (keyof SendChannels)[]
-export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'queue:update', 'queue:removed'] as const satisfies readonly (keyof EventChannels)[]
+export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'queue:update', 'queue:removed', 'edit:update', 'edit:removed'] as const satisfies readonly (keyof EventChannels)[]
 
 export interface WorkbenchApi {
   invoke<K extends keyof InvokeChannels>(

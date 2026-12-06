@@ -1131,3 +1131,13 @@ button.link.dim {
   white-space: nowrap;
   font-size: 12px;
 }
+
+/* files open in the external editor */
+.edits { flex: none; background: var(--bg-2); border-top: 1px solid var(--border); max-height: 180px; overflow: auto; }
+.edits-head { display: flex; align-items: center; gap: 8px; padding: 0 8px; height: 30px; position: sticky; top: 0; background: var(--bg-2); }
+.edits-editor { font-size: 12px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edits-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(160px, 2fr) minmax(180px, 2fr) 120px; align-items: center; gap: 8px; padding: 0 8px; height: 26px; border-top: 1px solid var(--bg-3); }
+.edits-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edits-row.st-error .edits-state, .edits-error { color: var(--danger, #f48771); }
+.edits-row.st-closed { opacity: 0.7; }
+button.primary.danger { background: var(--danger); border-color: var(--danger); }

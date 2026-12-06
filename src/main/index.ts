@@ -1,5 +1,6 @@
-import { join } from 'node:path'
+import { extname, join } from 'node:path'
 import { existsSync } from 'node:fs'
+import { spawn } from 'node:child_process'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, safeStorage, shell, type IpcMainInvokeEvent, type NativeImage } from 'electron'
 import type { EventChannels, FsRef, InvokeChannels, SendChannels } from '@shared/ipc'
 import { redirectElectronPaths, resolveDataPaths } from './paths'
@@ -18,6 +19,7 @@ import { localPath } from './fs/paths'
 import { Vault } from './storage/Vault'
 import { SessionLibrary } from './sessions/SessionLibrary'
 import { scanPutty, scanSshConfig } from './sessions/importers'
+import { EditorService } from './editor/EditorService'
 
 // Portable: everything (including Chromium's profile) lives in the data folder.
 const paths = resolveDataPaths()
@@ -29,6 +31,10 @@ let mainWindow: BrowserWindow | null = null
 
 function emit<K extends keyof EventChannels>(channel: K, payload: EventChannels[K]): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload)
+  if (channel === 'ssh:status') {
+    const { sessionId, status } = payload as EventChannels['ssh:status']
+    if (status.state === 'closed' || status.state === 'error') editor.sessionClosed(sessionId)
+  }
 }
 
 const prompts = new PromptBroker((req) => emit('prompt:request', req))
@@ -93,6 +99,45 @@ const vault = new Vault(
 )
 const library = new SessionLibrary(paths.sessions, vault)
 const vaultReady = app.whenReady().then(() => vault.init())
+
+// External editor. Files whose default action is to run them are never handed to the Windows
+// association: a remote "deploy.ps1" must open as text, not execute.
+const RUNNABLE = new Set(
+  'exe com bat cmd ps1 psm1 psd1 vbs vbe js jse wsf wsh ws msi msp msc scr pif cpl hta lnk url reg inf scf jar application appref-ms appx msix ps1xml settingcontent-ms'.split(' ')
+)
+function startProcess(exe: string, file: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(exe, [file], { detached: true, stdio: 'ignore', windowsHide: false })
+    child.once('error', (e) => reject(new Error(`Impossibile avviare l'editor "${exe}": ${e.message}`)))
+    child.once('spawn', () => {
+      child.unref()
+      resolve()
+    })
+  })
+}
+async function launchEditor(file: string): Promise<void> {
+  const exe = (await settings.get()).editor.path.trim()
+  if (exe) return startProcess(exe, file)
+  const ext = extname(file).slice(1).toLowerCase()
+  if (ext && !RUNNABLE.has(ext)) {
+    const err = await shell.openPath(file)
+    if (!err) return
+  }
+  return startProcess('notepad.exe', file)
+}
+const editor = new EditorService({
+  remoteFs: (id) => sessions.remoteFs(id),
+  hostLabel: (id) => sessions.hostId(id),
+  launch: launchEditor,
+  confirmOverwrite: async (file, remote, known) => {
+    const a = await prompts.ask({ kind: 'edit-conflict', name: file.name, remotePath: file.remotePath, host: file.host, remote, known })
+    return !!a && a.kind === 'confirm' && a.accept
+  },
+  emit: (file) => emit('edit:update', file),
+  emitRemoved: (id) => emit('edit:removed', { id }),
+  cacheDir: join(paths.cache, 'edit')
+})
+void editor.cleanCache()
 
 let dragIcon: NativeImage | null = null
 /** Icon shown under the cursor while dragging files out to Explorer (startDrag requires one). */
@@ -219,6 +264,10 @@ handle('saved:connect', async (id) => {
 })
 handle('import:scan', async () => library.markExisting([...(await scanSshConfig()), ...(await scanPutty())]))
 handle('import:apply', (items) => library.importSessions(items))
+handle('edit:open', (sessionId, remotePath) => editor.open(sessionId, remotePath))
+handle('edit:openLocal', (path) => launchEditor(path))
+handle('edit:list', () => editor.list())
+handle('edit:action', (id, action) => editor.action(id, action, (p) => shell.showItemInFolder(p)))
 listen('term:write', (id, data) => sessions.write(id, data))
 listen('term:resize', (id, cols, rows) => sessions.resize(id, cols, rows))
 // Local files dragged out of a panel: Windows performs the drag, so Explorer (or any app) can take them.
@@ -275,5 +324,6 @@ app.on('second-instance', () => {
 app.whenReady().then(createWindow)
 app.on('window-all-closed', () => {
   sessions.disconnectAll()
+  editor.dispose()
   app.quit()
 })

@@ -82,6 +82,37 @@ function PromptDialog({ req, onAnswer }: { req: PromptRequest; onAnswer: (a: Pro
 
   if (req.kind === 'conflict') return <ConflictDialog req={req} onAnswer={onAnswer} />
 
+  if (req.kind === 'edit-conflict') {
+    return (
+      <div className="modal-backdrop" onKeyDown={onKey}>
+        <div className="modal" role="dialog" aria-label="File cambiato sul server">
+          <h2>Il file è cambiato sul server</h2>
+          <p>
+            Mentre lo modificavi, <b>{req.name}</b> è stato cambiato sul server da qualcun altro ({req.host}:{req.remotePath}).
+          </p>
+          <div className="conflict-grid">
+            <span />
+            <span className="dim">Ultima versione caricata o aperta</span>
+            <span className="dim">Sul server ora</span>
+            <span className="dim">Modificato</span>
+            <span>{formatDate(req.known.mtime)}</span>
+            <span className="newer">{formatDate(req.remote.mtime)}</span>
+            <span className="dim">Dimensione</span>
+            <span>{formatSize(req.known.size)}</span>
+            <span>{formatSize(req.remote.size)}</span>
+          </div>
+          <p>Caricando la tua versione, le modifiche fatte sul server andranno perse.</p>
+          <div className="actions">
+            <button onClick={() => onAnswer({ kind: 'confirm', accept: false })}>Non caricare</button>
+            <button className="primary danger" autoFocus onClick={() => onAnswer({ kind: 'confirm', accept: true })}>
+              Sovrascrivi sul server
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   const title =
     req.kind === 'password'
       ? `Password per ${req.username}@${req.host}`

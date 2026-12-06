@@ -27,6 +27,7 @@ copia l'intera cartella).
 | Tasto | Azione |
 | --- | --- |
 | F5 / F6 | Commander: copia / sposta la selezione nella cartella dell'altro pannello (con conferma della destinazione). Altrove F5 aggiorna |
+| F4, Invio o doppio clic su un file | Modifica nell'editor esterno (vedi sotto) |
 | Tab | Commander: cambia pannello |
 | F2, F7, F8 o Canc | Rinomina, nuova cartella, elimina (mai ricorsivo su `/`) |
 | Ctrl+C / Ctrl+X / Ctrl+V | Appunti di file (vedi sotto) |
@@ -38,6 +39,19 @@ copia l'intera cartella).
 | Ctrl+Shift+E / Ctrl+Shift+B | Terminale ↔ file manager / barra sessioni |
 
 Server SSH+SFTP di prova per test manuali: `node scripts/test-sshd.mts 2222` (utente `tester`, password `secret`; nella shell `cd <cartella>` aggiorna il pannello SFTP via OSC 7; `~/cinquantamila` contiene 50.000 file).
+
+## Terminale
+
+Come in MobaXterm/PuTTY: selezionare del testo lo copia negli appunti. Il tasto destro (o il clic centrale) incolla: se c'è una selezione, incolla quella al prompt, quindi basta selezionare un comando e premere il tasto destro per riscriverlo. Ctrl+Shift+C / Ctrl+Shift+V copiano e incollano da tastiera, Ctrl+Shift+F cerca.
+
+## Editor esterno
+
+F4 (o doppio clic) su un file remoto lo scarica in `data/cache/edit/` e lo apre nell'editor. Ogni salvataggio viene caricato sul server, riscrivendo il file sul posto: restano proprietario, gruppo e permessi. Un salvataggio che non cambia il contenuto non viene caricato. La barra **In modifica**, sopra la coda, elenca i file seguiti con l'ora dell'ultimo caricamento. Da lì puoi riaprire l'editor, caricare subito (per riprovare dopo un errore), mostrare la copia locale o smettere di seguire il file.
+
+- **Conflitti**: se nel frattempo qualcun altro ha cambiato il file sul server, prima di sovrascriverlo compare un avviso con date e dimensioni. Se scegli "Non caricare", il prossimo "Carica ora" carica senza chiedere di nuovo per quella versione.
+- **Editor**: di default è il programma associato da Windows al tipo di file. I file senza estensione e quelli che Windows eseguirebbe (`.exe`, `.bat`, `.ps1`, `.vbs`, `.js`…) si aprono sempre nel Blocco note. Con "Cambia…" nella barra scegli un editor fisso (es. Notepad++, VS Code), salvato in `settings.json`.
+- **Sessione chiusa**: i file smettono di essere seguiti, ma la copia locale resta finché non la rimuovi, quindi le modifiche non caricate non vanno perse. Le copie lasciate da esecuzioni precedenti vengono eliminate dopo 7 giorni.
+- I file locali si aprono semplicemente nell'editor.
 
 ## Appunti (Ctrl+C / Ctrl+X / Ctrl+V)
 

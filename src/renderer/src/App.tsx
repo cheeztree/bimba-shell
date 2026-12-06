@@ -3,6 +3,7 @@ import type { ConnectOptions, SessionId, SessionStatus, ViewMode } from '@shared
 import { ConnectDialog } from './components/ConnectDialog'
 import { PromptHost } from './components/PromptHost'
 import { QueuePanel } from './components/QueuePanel'
+import { EditsBar } from './components/EditsBar'
 import { SessionView } from './components/SessionView'
 import { Splitter } from './components/Splitter'
 import { Sidebar } from './components/sessions/Sidebar'
@@ -249,6 +250,7 @@ export function App(): React.JSX.Element {
       {showConnect && (
         <ConnectDialog busy={connecting} error={error} onConnect={connect} onCancel={() => setShowConnect(false)} />
       )}
+      <EditsBar />
       <QueuePanel />
       <PromptHost />
       <VaultHost />

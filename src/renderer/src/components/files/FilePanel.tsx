@@ -200,7 +200,18 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
       const from = listing?.path ?? path
       navigate(e.path, { focus: from.slice(from.lastIndexOf(sep) + 1) || undefined })
     } else if (isDirLike(e)) navigate(e.path)
-    // files: open/edit comes with the external editor feature
+    else editFile(e)
+  }
+
+  /** F4 / double click on a file: external editor; remote files are uploaded back at every save. */
+  const editFile = (e: FileEntry | undefined): void => {
+    if (!e || e.name === '..' || isDirLike(e)) return
+    setOpError(null)
+    const p =
+      fsRef.kind === 'remote'
+        ? window.workbench.invoke('edit:open', fsRef.sessionId, e.path).then((f) => flash(`"${f.name}" aperto nell'editor: ogni salvataggio viene caricato sul server`))
+        : window.workbench.invoke('edit:openLocal', e.path)
+    void p.catch((err) => setOpError(errMsg(err)))
   }
 
   const goUp = (): void => {
@@ -339,7 +350,8 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
     else if (k === 'F2') {
       const r = rows[focusIndex]
       if (r && r.name !== '..') setRenaming(r.name)
-    } else if (k === 'F7') setDialog({ kind: 'mkdir' })
+    } else if (k === 'F4' && !ctrl && !e.altKey) editFile(rows[focusIndex])
+    else if (k === 'F7') setDialog({ kind: 'mkdir' })
     else if (k === 'F8' || k === 'Delete') {
       const sel = selectedEntries()
       if (sel.length) setDialog({ kind: 'delete', entries: sel })
@@ -506,7 +518,9 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
     const sel = selectedEntries()
     const one = sel.length === 1 ? sel[0] : null
     const items: MenuItem[] = [
-      { label: 'Apri', shortcut: 'Invio', disabled: !one || !isDirLike(one), onClick: () => one && open(one) },
+      one && !isDirLike(one)
+        ? { label: 'Modifica', shortcut: 'F4', onClick: () => editFile(one) }
+        : { label: 'Apri', shortcut: 'Invio', disabled: !one, onClick: () => one && open(one) },
       { separator: true },
       { label: 'Copia', shortcut: 'Ctrl+C', disabled: !sel.length, onClick: () => clipCopy(false, sel) },
       { label: 'Taglia', shortcut: 'Ctrl+X', disabled: !sel.length, onClick: () => clipCopy(true, sel) },
