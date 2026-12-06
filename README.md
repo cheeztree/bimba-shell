@@ -44,6 +44,14 @@ Server SSH+SFTP di prova per test manuali: `node scripts/test-sshd.mts 2222` (ut
 
 Come in MobaXterm/PuTTY: selezionare del testo lo copia negli appunti. Il tasto destro (o il clic centrale) incolla: se c'è una selezione, incolla quella al prompt, quindi basta selezionare un comando e premere il tasto destro per riscriverlo. Ctrl+Shift+C / Ctrl+Shift+V copiano e incollano da tastiera, Ctrl+Shift+F cerca.
 
+## Macro
+
+Scheda **Macro** nella barra laterale, accanto a Sessioni. **● Registra macro** cattura quello che scrivi nel terminale della tab attiva; nella barra in alto compare REC con **Stop**, che apre l'editor per dare un nome alla macro. Una macro si esegue nel terminale attivo con ▶, con doppio clic o Invio sulla lista, oppure con la sua scorciatoia mentre sei nel terminale. Le scorciatoie devono usare Alt o Ctrl+Shift, oppure un tasto funzione, così Ctrl+C, Ctrl+R e gli altri tasti restano alla shell. Tasto destro sulla macro per modificarla, duplicarla, spostarla o eliminarla.
+
+Una macro è testo modificabile: ogni a capo è Invio, i tasti speciali si scrivono tra graffe (`{Tab}` `{Esc}` `{Up}` `{Down}` `{Left}` `{Right}` `{Home}` `{End}` `{Del}` `{Backspace}` `{F1}`…`{F12}` `{Ctrl+C}`), `{wait 1500}` fa una pausa in ms, `{x1b}` è un byte qualsiasi e `{{` è una graffa. La registrazione conserva come `{wait}` solo le pause di almeno 1 secondo, non i tempi di battitura. In vim e less le frecce vengono inviate nella modalità che il programma si aspetta.
+
+Le macro stanno in `data/macros.json`, **in chiaro** (come in MobaXterm): non registrare password.
+
 ## Editor esterno
 
 F4 (o doppio clic) su un file remoto lo scarica in `data/cache/edit/` e lo apre nell'editor. Ogni salvataggio viene caricato sul server, riscrivendo il file sul posto: restano proprietario, gruppo e permessi. Un salvataggio che non cambia il contenuto non viene caricato. La barra **In modifica**, sopra la coda, elenca i file seguiti con l'ora dell'ultimo caricamento. Da lì puoi riaprire l'editor, caricare subito (per riprovare dopo un errore), mostrare la copia locale o smettere di seguire il file.

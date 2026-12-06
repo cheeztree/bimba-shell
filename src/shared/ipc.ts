@@ -1,3 +1,4 @@
+import type { Macro, MacroInput } from './macros'
 // Typed IPC contract shared by main, preload and renderer.
 // Only channels listed here can cross the context bridge.
 
@@ -136,6 +137,8 @@ export interface LayoutSettings {
   sidebarWidth: number
   /** Sidebar folders shown collapsed. */
   collapsedFolders: string[]
+  /** Sidebar content: saved sessions or macros. */
+  sidebarTab: 'sessions' | 'macros'
   /** Transfer queue panel at the bottom of the window: expanded or just the summary bar. */
   queueOpen: boolean
   queueHeight: number
@@ -183,6 +186,7 @@ export const DEFAULT_SETTINGS: Settings = {
     sidebarVisible: true,
     sidebarWidth: 250,
     collapsedFolders: [],
+    sidebarTab: 'sessions',
     queueOpen: false,
     queueHeight: 220
   },
@@ -396,6 +400,10 @@ export interface InvokeChannels {
   'edit:list': () => EditedFile[]
   /** upload = upload now (retry); reopen = start the editor again; stop = stop following and delete the local copy. */
   'edit:action': (id: string, action: 'upload' | 'reopen' | 'stop' | 'reveal') => void
+  'macro:list': () => Macro[]
+  'macro:save': (macro: MacroInput) => { macros: Macro[]; id: string }
+  'macro:delete': (id: string) => Macro[]
+  'macro:move': (id: string, delta: number) => Macro[]
 }
 
 /** Fire-and-forget channels renderer -> main (ipcRenderer.send). */
@@ -427,7 +435,8 @@ export const INVOKE_CHANNELS = [
   'vault:status', 'vault:create', 'vault:unlock', 'vault:lock', 'vault:change', 'vault:forget', 'vault:reset',
   'saved:list', 'saved:save', 'saved:delete', 'saved:move', 'saved:duplicate', 'saved:folder', 'saved:connect',
   'import:scan', 'import:apply',
-  'edit:open', 'edit:openLocal', 'edit:list', 'edit:action'
+  'edit:open', 'edit:openLocal', 'edit:list', 'edit:action',
+  'macro:list', 'macro:save', 'macro:delete', 'macro:move'
 ] as const satisfies readonly (keyof InvokeChannels)[]
 export const SEND_CHANNELS = ['term:write', 'term:resize', 'drag:start'] as const satisfies readonly (keyof SendChannels)[]
 export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'queue:update', 'queue:removed', 'edit:update', 'edit:removed'] as const satisfies readonly (keyof EventChannels)[]

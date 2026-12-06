@@ -57,9 +57,11 @@ type Dialog =
 interface Props {
   onConnect: (id: string) => void
   onQuickConnect: () => void
+  /** Sessioni | Macro switch, shared with the macro panel. */
+  header?: React.ReactNode
 }
 
-export function Sidebar({ onConnect, onQuickConnect }: Props): React.JSX.Element {
+export function Sidebar({ onConnect, onQuickConnect, header }: Props): React.JSX.Element {
   const { saved, vault } = useLibrary()
   const { layout } = useSettings()
   const collapsed = useMemo(() => new Set(layout.collapsedFolders), [layout.collapsedFolders])
@@ -228,6 +230,7 @@ export function Sidebar({ onConnect, onQuickConnect }: Props): React.JSX.Element
 
   return (
     <aside className="sidebar" style={{ width: layout.sidebarWidth }} aria-label="Sessioni salvate">
+      {header}
       <div className="sb-search">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
           <circle cx="11" cy="11" r="7" />

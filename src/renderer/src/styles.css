@@ -1141,3 +1141,22 @@ button.link.dim {
 .edits-row.st-error .edits-state, .edits-error { color: var(--danger, #f48771); }
 .edits-row.st-closed { opacity: 0.7; }
 button.primary.danger { background: var(--danger); border-color: var(--danger); }
+
+/* sidebar tabs + macros */
+.sb-tabs { margin: 10px 10px 0; display: flex; }
+.sb-tabs button { flex: 1; }
+.mc-row { gap: 6px; }
+.mc-row .mc-play { width: 20px; height: 20px; padding: 0; font-size: 10px; flex: none; }
+.mc-row.playing .mc-play { color: var(--danger); }
+.mc-key { font-size: 11px; color: var(--fg-dim); border: 1px solid #3a3e45; border-radius: 4px; padding: 0 4px; }
+.mc-list .sb-empty { padding: 12px 8px; }
+.sb-error { display: flex; gap: 6px; align-items: flex-start; margin: 0 10px 6px; padding: 6px 8px; border: 1px solid var(--danger); border-radius: 6px; font-size: 12px; }
+.sb-error span { flex: 1; }
+.macro-editor { width: 560px; }
+.macro-text { width: 100%; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 13px; resize: vertical; box-sizing: border-box; }
+.macro-shortcut { display: flex; gap: 6px; }
+.macro-shortcut input { flex: 1; }
+.rec-bar { display: flex; align-items: center; gap: 8px; margin-right: 10px; font-size: 12px; color: #f0a0a0; }
+.rec-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--danger); animation: rec-blink 1s steps(2, start) infinite; }
+@keyframes rec-blink { to { visibility: hidden; } }
+.rec-stop { padding: 2px 8px; }

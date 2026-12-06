@@ -10,6 +10,7 @@ export interface DataPaths {
   sessions: string
   vault: string
   settings: string
+  macros: string
   cache: string
 }
 
@@ -51,6 +52,7 @@ export function resolveDataPaths(): DataPaths {
     sessions: join(dataDir, 'sessions.json'),
     vault: join(dataDir, 'vault.json'),
     settings: join(dataDir, 'settings.json'),
+    macros: join(dataDir, 'macros.json'),
     cache: join(dataDir, 'cache')
   }
 }

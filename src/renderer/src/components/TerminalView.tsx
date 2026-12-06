@@ -3,6 +3,8 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import type { SessionId } from '@shared/ipc'
+import { shortcutOf } from '@shared/macros'
+import { macroForShortcut, playMacro, recordInput, registerTerminal } from '../state/macros'
 
 interface Props {
   sessionId: SessionId
@@ -84,6 +86,14 @@ export function TerminalView({ sessionId, active, closed, onCwd }: Props): React
 
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== 'keydown') return true
+      // macro shortcuts (checked first: the user chose them on purpose)
+      const combo = shortcutOf(e)
+      const macro = combo ? macroForShortcut(combo) : undefined
+      if (macro) {
+        e.preventDefault()
+        void playMacro(macro, sessionId).catch(() => undefined)
+        return false
+      }
       const k = e.key.toLowerCase()
       if (e.ctrlKey && e.shiftKey) {
         if (k === 'c') {
@@ -135,7 +145,14 @@ export function TerminalView({ sessionId, active, closed, onCwd }: Props): React
     hostRef.current!.addEventListener('auxclick', onAux)
     hostRef.current!.addEventListener('mousedown', onMiddleDown)
 
-    const dataSub = term.onData((d) => window.workbench.send('term:write', sessionId, d))
+    const dataSub = term.onData((d) => {
+      window.workbench.send('term:write', sessionId, d)
+      recordInput(sessionId, d)
+    })
+    const unregister = registerTerminal(sessionId, {
+      appCursor: () => term.modes.applicationCursorKeysMode,
+      focus: () => term.focus()
+    })
     const resizeSub = term.onResize(({ cols, rows }) => window.workbench.send('term:resize', sessionId, cols, rows))
 
     void window.workbench.invoke('term:open', sessionId, term.cols, term.rows).catch((e: Error) => {
@@ -159,6 +176,7 @@ export function TerminalView({ sessionId, active, closed, onCwd }: Props): React
       offData()
       offExit()
       dataSub.dispose()
+      unregister()
       resizeSub.dispose()
       term.dispose()
     }

@@ -20,6 +20,7 @@ import { Vault } from './storage/Vault'
 import { SessionLibrary } from './sessions/SessionLibrary'
 import { scanPutty, scanSshConfig } from './sessions/importers'
 import { EditorService } from './editor/EditorService'
+import { MacroStore } from './sessions/MacroStore'
 
 // Portable: everything (including Chromium's profile) lives in the data folder.
 const paths = resolveDataPaths()
@@ -98,6 +99,7 @@ const vault = new Vault(
       }
 )
 const library = new SessionLibrary(paths.sessions, vault)
+const macros = new MacroStore(paths.macros)
 const vaultReady = app.whenReady().then(() => vault.init())
 
 // External editor. Files whose default action is to run them are never handed to the Windows
@@ -267,6 +269,10 @@ handle('import:apply', (items) => library.importSessions(items))
 handle('edit:open', (sessionId, remotePath) => editor.open(sessionId, remotePath))
 handle('edit:openLocal', (path) => launchEditor(path))
 handle('edit:list', () => editor.list())
+handle('macro:list', () => macros.list())
+handle('macro:save', (m) => macros.save(m))
+handle('macro:delete', (id) => macros.remove(id))
+handle('macro:move', (id, delta) => macros.move(id, delta))
 handle('edit:action', (id, action) => editor.action(id, action, (p) => shell.showItemInFolder(p)))
 listen('term:write', (id, data) => sessions.write(id, data))
 listen('term:resize', (id, cols, rows) => sessions.resize(id, cols, rows))

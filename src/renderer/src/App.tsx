@@ -4,6 +4,9 @@ import { ConnectDialog } from './components/ConnectDialog'
 import { PromptHost } from './components/PromptHost'
 import { QueuePanel } from './components/QueuePanel'
 import { EditsBar } from './components/EditsBar'
+import { MacroPanel } from './components/macros/MacroPanel'
+import { RecordBar } from './components/macros/RecordBar'
+import { setActiveSession } from './state/macros'
 import { SessionView } from './components/SessionView'
 import { Splitter } from './components/Splitter'
 import { Sidebar } from './components/sessions/Sidebar'
@@ -131,6 +134,18 @@ export function App(): React.JSX.Element {
   }, [active, tabs, closeTab, layout.sidebarVisible])
 
   const activeTab = tabs.find((t) => t.key === active)
+  useEffect(() => setActiveSession(activeTab?.status.state === 'ready' ? (activeTab.sessionId ?? null) : null), [activeTab])
+
+  const sideTabs = (
+    <div className="segmented sb-tabs" role="tablist" aria-label="Barra laterale">
+      <button role="tab" aria-selected={layout.sidebarTab !== 'macros'} className={layout.sidebarTab !== 'macros' ? 'on' : ''} onClick={() => updateLayout({ sidebarTab: 'sessions' })}>
+        Sessioni
+      </button>
+      <button role="tab" aria-selected={layout.sidebarTab === 'macros'} className={layout.sidebarTab === 'macros' ? 'on' : ''} onClick={() => updateLayout({ sidebarTab: 'macros' })}>
+        Macro
+      </button>
+    </div>
+  )
 
   return (
     <div className="app">
@@ -173,6 +188,7 @@ export function App(): React.JSX.Element {
           +
         </button>
         <div className="spacer" />
+        <RecordBar />
         {activeTab?.sessionId && (
           <div className="segmented tabbar-seg" role="group" aria-label="Vista (Ctrl+Shift+E)">
             <button className={activeTab.viewMode === 'terminal' ? 'on' : ''} onClick={() => setViewMode(activeTab.key, 'terminal')}>
@@ -193,7 +209,11 @@ export function App(): React.JSX.Element {
       <div className="main-row">
         {layout.sidebarVisible && (
           <>
-            <Sidebar onConnect={(id) => void connectSaved(id)} onQuickConnect={() => setShowConnect(true)} />
+            {layout.sidebarTab === 'macros' ? (
+              <MacroPanel header={sideTabs} />
+            ) : (
+              <Sidebar header={sideTabs} onConnect={(id) => void connectSaved(id)} onQuickConnect={() => setShowConnect(true)} />
+            )}
             <Splitter
               direction="col"
               onDrag={(x) => updateLayout({ sidebarWidth: Math.round(Math.max(170, Math.min(560, x))) })}
