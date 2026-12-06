@@ -59,6 +59,23 @@ export class KnownHostsStore {
     await writeJsonAtomic(this.file, all)
   }
 
+  async all(): Promise<Record<string, KnownHostEntry>> {
+    return structuredClone(await this.load())
+  }
+
+  /** Adds host keys from an export file. Hosts already known keep their key (never overwritten). */
+  async merge(entries: Record<string, KnownHostEntry>): Promise<number> {
+    const all = await this.load()
+    let n = 0
+    for (const [id, e] of Object.entries(entries)) {
+      if (all[id] || typeof e?.keyType !== 'string' || typeof e.fingerprint !== 'string') continue
+      all[id] = { keyType: e.keyType, fingerprint: e.fingerprint, addedAt: typeof e.addedAt === 'string' ? e.addedAt : new Date().toISOString() }
+      n++
+    }
+    if (n) await writeJsonAtomic(this.file, all)
+    return n
+  }
+
   async forget(host: string, port: number): Promise<void> {
     const all = await this.load()
     delete all[hostId(host, port)]

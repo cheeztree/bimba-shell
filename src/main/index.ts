@@ -1,5 +1,6 @@
-import { extname, join } from 'node:path'
+import { basename, extname, join } from 'node:path'
 import { existsSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, safeStorage, shell, type IpcMainInvokeEvent, type NativeImage } from 'electron'
 import type { EventChannels, FsRef, InvokeChannels, SendChannels } from '@shared/ipc'
@@ -27,6 +28,7 @@ import { scanPutty, scanSshConfig } from './sessions/importers'
 import { EditorService } from './editor/EditorService'
 import { MacroStore } from './sessions/MacroStore'
 import { TunnelService } from './tunnels/TunnelService'
+import { BackupService, parseBackup, type BackupFile } from './backup/BackupService'
 import { SearchService } from './search/SearchService'
 import { SyncService } from './sync/SyncService'
 import { SshConnection, type Prompter } from './ssh/SshConnection'
@@ -306,6 +308,52 @@ handle('clip:paste', (ref, destDir) => clip.paste(ref, destDir))
 handle('clip:prepareExplorer', () => clip.prepareExplorer(false))
 handle('clip:status', () => clip.status())
 handle('clip:virtualSelfTest', () => clip.virtualSelfTest())
+
+// ---- export / import of servers and configuration
+const backup = new BackupService({
+  library,
+  vault,
+  tunnels,
+  macros,
+  knownHosts,
+  settings: {
+    get: () => settings.get(),
+    set: async (s) => {
+      await settings.set(s)
+      queue.setLimits(s.transfers)
+      applyTheme(s.layout?.theme)
+    }
+  }
+})
+let pendingBackup: BackupFile | null = null
+const BACKUP_FILTERS = [{ name: 'Backup SSH Workbench', extensions: ['json'] }]
+handle('backup:export', async (opts) => {
+  await vaultReady
+  const file = await backup.build(opts) // before the dialog: a locked vault is reported at once
+  const day = new Date().toISOString().slice(0, 10)
+  const dOpts = { title: 'Esporta server e impostazioni', defaultPath: `ssh-workbench-backup-${day}.json`, filters: BACKUP_FILTERS }
+  const res = mainWindow ? await dialog.showSaveDialog(mainWindow, dOpts) : await dialog.showSaveDialog(dOpts)
+  if (res.canceled || !res.filePath) return null
+  await writeJsonAtomic(res.filePath, file)
+  return res.filePath
+})
+handle('backup:open', async () => {
+  const dOpts = { title: 'Importa server e impostazioni', properties: ['openFile' as const], filters: BACKUP_FILTERS }
+  const res = mainWindow ? await dialog.showOpenDialog(mainWindow, dOpts) : await dialog.showOpenDialog(dOpts)
+  const path = res.canceled ? undefined : res.filePaths[0]
+  if (!path) return null
+  const st = await stat(path)
+  if (st.size > 50 * 1024 * 1024) throw new Error('File troppo grande per essere un backup di SSH Workbench')
+  pendingBackup = parseBackup(await readFile(path, 'utf8'))
+  return { ...(await backup.summary(pendingBackup)), file: basename(path) }
+})
+handle('backup:import', async (opts) => {
+  if (!pendingBackup) throw new Error('Scegli prima il file da importare')
+  await vaultReady
+  const report = await backup.apply(pendingBackup, opts)
+  pendingBackup = null
+  return report
+})
 handle('drag:canRemote', () => clip.canDragOut)
 handle('clip:writeText', (text) => clip.writeText(text))
 handle('clip:readText', async () => (await clipboard.readText()) ?? '')

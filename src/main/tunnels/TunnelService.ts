@@ -111,6 +111,27 @@ export class TunnelService {
     return { tunnels: structuredClone(d.tunnels), id: tunnel.id }
   }
 
+  /** Adds tunnels from an export file, pointed at the imported sessions; same name = already there. */
+  async importTunnels(list: Tunnel[], sessionIds: Map<string, string>): Promise<number> {
+    const d = await this.load()
+    let n = 0
+    for (const t of list) {
+      const savedId = sessionIds.get(t?.savedId)
+      if (!savedId) continue
+      let clean: ReturnType<typeof validateTunnel>
+      try {
+        clean = validateTunnel({ ...t, id: undefined, savedId })
+      } catch {
+        continue
+      }
+      if (d.tunnels.some((x) => x.name.toLowerCase() === clean.name.toLowerCase())) continue
+      d.tunnels.push({ ...clean, id: randomUUID() })
+      n++
+    }
+    if (n) await this.persist()
+    return n
+  }
+
   async remove(id: string): Promise<Tunnel[]> {
     const d = await this.load()
     this.stop(id)

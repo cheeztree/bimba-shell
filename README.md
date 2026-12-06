@@ -147,8 +147,16 @@ F4 (o doppio clic) su un file remoto lo scarica in `data/cache/edit/` e lo apre 
 - Barra a sinistra (Ctrl+Shift+B per mostrarla/nasconderla, larghezza trascinabile): cartelle annidate, ricerca,
   doppio clic o Invio per connettersi, F2 modifica, Canc elimina, Ins nuova sessione, menu contestuale per
   duplicare, creare/rinominare/eliminare cartelle. Trascina sessioni e cartelle per riorganizzarle.
-- "Importa da ~/.ssh/config o PuTTY": legge `~/.ssh/config` (con `Include`, `Host *` e pattern come OpenSSH) e le
-  sessioni SSH di PuTTY dal registro. Le sessioni già presenti (stesso utente, host e porta) vengono saltate.
+- Pulsante "Importa / Esporta…" in fondo alla barra:
+  - "Importa da ~/.ssh/config o PuTTY": legge `~/.ssh/config` (con `Include`, `Host *` e pattern come OpenSSH) e le
+    sessioni SSH di PuTTY dal registro. Le sessioni già presenti (stesso utente, host e porta) vengono saltate.
+  - "Esporta server e impostazioni": un file JSON con server e cartelle e, a scelta, tunnel, macro, preferiti,
+    impostazioni e impronte dei server già verificati. Le password salvate ci vanno solo se lo chiedi, cifrate
+    (scrypt + AES-256-GCM) con una password scelta per quel file, non con la master password.
+  - "Importa da un file esportato": mostra cosa contiene e lo aggiunge a quello che c'è. Niente viene sovrascritto
+    o cancellato: un server con lo stesso nome, host, porta e utente non si duplica, l'impronta di un server già
+    noto resta quella che c'era, le impostazioni del file si usano solo se lo spunti. Per importare le password
+    serve la password del file e una master password impostata (e sbloccata) su questo PC.
 - Le password e le passphrase si salvano solo cifrate con la master password (AES-256-GCM, chiave derivata con
   scrypt) in `data\vault.json`. `data\sessions.json` non contiene segreti. Il segreto resta nel processo principale:
   l'interfaccia non lo riceve mai.

@@ -128,6 +128,15 @@ export class Vault {
     return this.secrets?.[id]
   }
 
+  /** Secrets of these sessions, for an export file. Throws if the vault is locked. */
+  secretsFor(ids: string[]): Record<string, string> {
+    if (!this.file) return {}
+    if (!this.secrets) throw new VaultLockedError()
+    const out: Record<string, string> = {}
+    for (const id of ids) if (this.secrets[id] !== undefined) out[id] = this.secrets[id]
+    return out
+  }
+
   async create(password: string, remember: boolean): Promise<void> {
     if (this.file) throw new Error('Esiste già una master password')
     if (!password) throw new Error('La master password non può essere vuota')
@@ -266,5 +275,47 @@ export class Vault {
     if (!remember || !this.key || !this.file) return this.writeRemembered(null)
     if (!this.protector.available()) throw new Error('La protezione dati di Windows non è disponibile: impossibile ricordare la password')
     await this.writeRemembered(this.key)
+  }
+}
+
+// ---- password-protected blobs for export files (independent of the master password)
+
+const EXPORT_AAD = Buffer.from('sshwb-export-v1')
+
+export interface SealedSecrets {
+  kdf: { name: 'scrypt'; salt: string } & KdfParams
+  iv: string
+  tag: string
+  ct: string
+}
+
+/** Encrypts secrets with a password chosen for the export file (scrypt + AES-256-GCM). */
+export async function sealWithPassword(password: string, secrets: Record<string, string>, kdf: KdfParams = DEFAULT_KDF): Promise<SealedSecrets> {
+  if (!password) throw new Error('La password del file non può essere vuota')
+  const salt = randomBytes(16)
+  const key = await derive(password, salt, kdf)
+  const iv = randomBytes(12)
+  const c = createCipheriv('aes-256-gcm', key, iv)
+  c.setAAD(EXPORT_AAD)
+  const ct = Buffer.concat([c.update(JSON.stringify({ secrets }), 'utf8'), c.final()])
+  return { kdf: { name: 'scrypt', salt: salt.toString('base64'), ...kdf }, iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), ct: ct.toString('base64') }
+}
+
+/** null if the password is wrong (or the data was altered). */
+export async function openWithPassword(password: string, s: SealedSecrets): Promise<Record<string, string> | null> {
+  const { N, r, p } = s.kdf
+  if (![N, r, p].every((x) => Number.isInteger(x) && x > 0) || N > 2 ** 20 || r > 32 || p > 16) throw new Error('Parametri di cifratura non validi nel file')
+  const key = await derive(password, Buffer.from(s.kdf.salt, 'base64'), { N, r, p })
+  try {
+    const d = createDecipheriv('aes-256-gcm', key, Buffer.from(s.iv, 'base64'))
+    d.setAAD(EXPORT_AAD)
+    d.setAuthTag(Buffer.from(s.tag, 'base64'))
+    const pt = Buffer.concat([d.update(Buffer.from(s.ct, 'base64')), d.final()])
+    const parsed = JSON.parse(pt.toString('utf8')) as { secrets?: Record<string, unknown> }
+    const out: Record<string, string> = {}
+    for (const [k, v] of Object.entries(parsed.secrets ?? {})) if (typeof v === 'string') out[k] = v
+    return out
+  } catch {
+    return null
   }
 }

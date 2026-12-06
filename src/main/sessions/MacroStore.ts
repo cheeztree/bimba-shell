@@ -36,6 +36,21 @@ export class MacroStore {
     return { macros: await this.list(), id: macro.id }
   }
 
+  /** Adds macros from an export file; same name = already there. A shortcut already in use is dropped. */
+  async importMacros(list: Macro[]): Promise<number> {
+    const d = await this.load()
+    let n = 0
+    for (const m of list) {
+      const name = typeof m?.name === 'string' ? m.name.trim() : ''
+      if (!name || typeof m.text !== 'string' || d.macros.some((x) => x.name.toLowerCase() === name.toLowerCase())) continue
+      const shortcut = typeof m.shortcut === 'string' && m.shortcut.trim() && !d.macros.some((x) => x.shortcut === m.shortcut) ? m.shortcut.trim() : undefined
+      d.macros.push({ id: randomUUID(), name, text: m.text, ...(shortcut ? { shortcut } : {}) })
+      n++
+    }
+    if (n) await this.persist()
+    return n
+  }
+
   async remove(id: string): Promise<Macro[]> {
     const d = await this.load()
     d.macros = d.macros.filter((m) => m.id !== id)

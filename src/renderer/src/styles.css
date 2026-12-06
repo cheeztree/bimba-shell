@@ -1391,3 +1391,9 @@ body.dock-dragging, body.dock-dragging * { cursor: grabbing !important; }
 /* ---- file list: drag from the name, selection rectangle elsewhere ---- */
 .fp-grab { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .fp-marquee { position: absolute; z-index: 2; pointer-events: none; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+
+/* ---- export / import of servers and configuration ---- */
+.modal.backup-dialog { width: 520px; max-width: calc(100vw - 40px); display: flex; flex-direction: column; gap: 10px; }
+.backup-checks { display: flex; flex-direction: column; gap: 6px; padding-left: 4px; }
+.backup-pw { display: flex; flex-direction: column; gap: 6px; padding-left: 24px; }
+.backup-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 2px; }

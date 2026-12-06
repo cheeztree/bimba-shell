@@ -5,6 +5,7 @@ import { updateLayout, useSettings } from '../../state/settings'
 import { ContextMenu, type MenuItem } from '../ContextMenu'
 import { ConfirmDialog, TextPromptDialog } from '../files/FileDialogs'
 import { ImportDialog } from './ImportDialog'
+import { ExportDialog, ImportBackupDialog } from './BackupDialog'
 import { SessionEditor } from './SessionEditor'
 import { askChangeMaster, askUnlock, ensureVault } from './VaultDialogs'
 
@@ -48,6 +49,8 @@ let dragging: { kind: 'session'; id: string } | { kind: 'folder'; path: string }
 type Dialog =
   | { kind: 'edit'; session?: SavedSession; folder?: string }
   | { kind: 'import' }
+  | { kind: 'export' }
+  | { kind: 'import-backup' }
   | { kind: 'new-folder'; parent: string }
   | { kind: 'rename-folder'; path: string }
   | { kind: 'delete-session'; s: SavedSession }
@@ -134,6 +137,13 @@ export function Sidebar({ onConnect, onQuickConnect, header }: Props): React.JSX
     }
   }
 
+  const transferItems = (): MenuItem[] => [
+    { label: 'Importa da ~/.ssh/config o PuTTY…', onClick: () => setDialog({ kind: 'import' }) },
+    { separator: true },
+    { label: 'Esporta server e impostazioni…', onClick: () => setDialog({ kind: 'export' }) },
+    { label: 'Importa da un file esportato…', onClick: () => setDialog({ kind: 'import-backup' }) }
+  ]
+
   const vaultItems = (): MenuItem[] => {
     if (vault.state === 'none') return [{ label: 'Imposta master password…', onClick: () => void ensureVault() }]
     if (vault.state === 'locked') return [{ label: 'Sblocca password salvate…', onClick: () => void askUnlock() }]
@@ -183,7 +193,8 @@ export function Sidebar({ onConnect, onQuickConnect, header }: Props): React.JSX
       items = [
         { label: 'Nuova sessione…', shortcut: 'Ins', onClick: () => setDialog({ kind: 'edit' }) },
         { label: 'Nuova cartella…', onClick: () => setDialog({ kind: 'new-folder', parent: '' }) },
-        { label: 'Importa da ~/.ssh/config o PuTTY…', onClick: () => setDialog({ kind: 'import' }) },
+        ...transferItems(),
+        { separator: true },
         { label: 'Connessione rapida…', shortcut: 'Ctrl+T', onClick: onQuickConnect }
       ]
     }
@@ -355,7 +366,14 @@ export function Sidebar({ onConnect, onQuickConnect, header }: Props): React.JSX
         <button className="primary" onClick={() => setDialog({ kind: 'edit', folder: folderFor(sel) })}>
           + Nuova sessione
         </button>
-        <button onClick={() => setDialog({ kind: 'import' })}>Importa da ~/.ssh/config o PuTTY</button>
+        <button
+          onClick={(e) => {
+            const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+            setMenu({ x: r.left, y: r.top - 4 - 30 * transferItems().length, items: transferItems() })
+          }}
+        >
+          Importa / Esporta…
+        </button>
         <button
           className={`sb-vault ${vault.state}`}
           title="Master password"
@@ -394,6 +412,24 @@ export function Sidebar({ onConnect, onQuickConnect, header }: Props): React.JSX
             setSaved(state)
             setDialog(null)
             flash(`${n} ${n === 1 ? 'sessione importata' : 'sessioni importate'}`)
+          }}
+        />
+      )}
+      {dialog?.kind === 'export' && (
+        <ExportDialog
+          onClose={() => setDialog(null)}
+          onDone={(msg) => {
+            setDialog(null)
+            flash(msg)
+          }}
+        />
+      )}
+      {dialog?.kind === 'import-backup' && (
+        <ImportBackupDialog
+          onClose={() => setDialog(null)}
+          onDone={(msg) => {
+            setDialog(null)
+            flash(msg)
           }}
         />
       )}

@@ -155,6 +155,46 @@ export class SessionLibrary {
     }
   }
 
+  /** Folders and sessions for an export file (no secrets, no "last used"). */
+  async exportData(): Promise<{ folders: string[]; sessions: Omit<SavedSession, 'hasSecret' | 'lastUsed'>[] }> {
+    const st = await this.list()
+    return { folders: st.folders, sessions: st.sessions.map(({ hasSecret: _h, lastUsed: _l, ...s }) => s) }
+  }
+
+  /**
+   * Adds sessions from an export file. One with the same name, host, port and user as a saved one is not
+   * duplicated. Returns file id -> id here (new or existing) and which of them were added.
+   */
+  async importBackup(folders: string[], sessions: SavedSessionInput[]): Promise<{ idMap: Map<string, string>; added: Set<string>; skipped: number }> {
+    const d = await this.load()
+    const idMap = new Map<string, string>()
+    const added = new Set<string>()
+    let skipped = 0
+    for (const f of folders.map(normalizeFolder).filter(Boolean)) this.addFolder(d, f)
+    for (const s of sessions) {
+      let clean: ReturnType<typeof validate>
+      try {
+        clean = validate(s)
+      } catch {
+        skipped++
+        continue
+      }
+      const same = d.sessions.find((x) => sameEndpoint(x, clean) && x.name === clean.name)
+      if (same) {
+        if (s.id) idMap.set(s.id, same.id)
+        skipped++
+        continue
+      }
+      const id = randomUUID()
+      d.sessions.push({ ...clean, id })
+      if (clean.folder) this.addFolder(d, clean.folder)
+      if (s.id) idMap.set(s.id, id)
+      added.add(id)
+    }
+    await this.persist()
+    return { idMap, added, skipped }
+  }
+
   /** Mark candidates that already exist as saved sessions. */
   async markExisting(items: Omit<ImportCandidate, 'exists'>[]): Promise<ImportCandidate[]> {
     const d = await this.load()

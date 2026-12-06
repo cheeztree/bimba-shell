@@ -174,7 +174,7 @@ export async function extractTar(src: AsyncIterable<Buffer>, dest: string, hooks
       await r.skip(size + pad(size))
       res.errors.push({
         path: relText || name,
-        message: badName ? `nome non valido su Windows: "${badName}"` : 'percorso non sicuro nell\'archivio'
+        message: unsafe || outside || !rel.length ? 'percorso non sicuro nell\'archivio' : `nome non valido su Windows: "${badName}"`
       })
       continue
     }

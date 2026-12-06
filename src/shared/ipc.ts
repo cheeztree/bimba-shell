@@ -1,4 +1,5 @@
 import type { RestoreState } from './restore'
+import type { BackupSummary, ExportOptions, ImportOptions, ImportReport } from './backup'
 import type { MonitorStats } from './monitor'
 import type { Macro, MacroInput } from './macros'
 import type { Tunnel, TunnelInput, TunnelState } from './tunnels'
@@ -399,6 +400,11 @@ export interface InvokeChannels {
   'clip:readText': () => string
   /** Diagnostics: reads the current virtual-file offer back through COM, like Explorer (JSON report). */
   'clip:virtualSelfTest': () => string
+  /** Export servers and configuration to a file chosen by the user; null if cancelled. */
+  'backup:export': (opts: ExportOptions) => string | null
+  /** Pick an export file and describe it; null if cancelled. The file stays ready for backup:import. */
+  'backup:open': () => (BackupSummary & { file: string }) | null
+  'backup:import': (opts: ImportOptions) => ImportReport
   /** Remote files can be dragged out to Explorer (Windows addon with drag support). */
   'drag:canRemote': () => boolean
   /** Drag & drop and any other transfer: adds a queue item, returns its id. */
@@ -494,7 +500,7 @@ export const INVOKE_CHANNELS = [
   'ssh:connect', 'ssh:disconnect', 'term:open', 'prompt:respond', 'app:info', 'dialog:openFile',
   'fs:list', 'fs:home', 'fs:stat', 'fs:mkdir', 'fs:rename', 'fs:delete', 'fs:chmod', 'fs:complete',
   'settings:get', 'settings:set', 'ssh:hostId',
-  'clip:copy', 'clip:paste', 'clip:prepareExplorer', 'clip:status', 'clip:writeText', 'clip:readText', 'clip:virtualSelfTest', 'drag:canRemote',
+  'clip:copy', 'clip:paste', 'clip:prepareExplorer', 'clip:status', 'clip:writeText', 'clip:readText', 'clip:virtualSelfTest', 'backup:export', 'backup:open', 'backup:import', 'drag:canRemote',
   'queue:add', 'queue:list', 'queue:action', 'queue:pauseAll', 'queue:clearFinished',
   'vault:status', 'vault:create', 'vault:unlock', 'vault:lock', 'vault:change', 'vault:forget', 'vault:reset',
   'saved:list', 'saved:save', 'saved:delete', 'saved:move', 'saved:duplicate', 'saved:folder', 'saved:connect',
