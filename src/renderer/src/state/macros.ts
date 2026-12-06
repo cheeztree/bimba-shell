@@ -1,7 +1,8 @@
 // Macros: list (mirrors macros.json), recording from a terminal, playback into a terminal.
 import { useSyncExternalStore } from 'react'
 import type { SessionId } from '@shared/ipc'
-import { parseMacro, recordingToText, toAppCursor, type Macro, type MacroInput } from '@shared/macros'
+import { parseMacro, recordingToText, type Macro, type MacroInput } from '@shared/macros'
+import { sendInput } from './multiexec'
 
 export interface Recording {
   sessionId: SessionId
@@ -79,6 +80,8 @@ export function registerTerminal(sessionId: SessionId, h: TerminalHandle): () =>
     if (state.playing?.sessionId === sessionId) state.playing.cancel()
   }
 }
+/** Open terminals and their cursor mode (MultiExec sends to all of them). */
+export const terminalTargets = (): { id: SessionId; appCursor: boolean }[] => [...terminals].map(([id, h]) => ({ id, appCursor: h.appCursor() }))
 export const hasTerminal = (sessionId: SessionId | null): boolean => !!sessionId && terminals.has(sessionId)
 export const focusTerminal = (sessionId: SessionId): void => terminals.get(sessionId)?.focus()
 
@@ -129,7 +132,8 @@ export async function playMacro(macro: Macro, sessionId: SessionId): Promise<voi
     for (const step of parseMacro(macro.text)) {
       if (step.delay) await sleep(step.delay, signal)
       if (signal.cancelled) break
-      if (step.data) window.workbench.send('term:write', sessionId, term.appCursor() ? toAppCursor(step.data) : step.data)
+      // in MultiExec the macro runs in every terminal taking part
+      if (step.data) sendInput(sessionId, step.data, false)
     }
   } finally {
     if (state.playing === playing) set({ playing: null })

@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { encodeKeys, parseMacro, recordingToText, shortcutOf, toAppCursor } from '../src/shared/macros'
+import { encodeKeys, parseMacro, recordingToText, routeInput, shortcutOf, toAppCursor } from '../src/shared/macros'
 import { MacroStore } from '../src/main/sessions/MacroStore'
 
 const work = mkdtempSync(join(tmpdir(), 'sshwb-macro-'))
@@ -51,6 +51,31 @@ describe('macro notation', () => {
     expect(shortcutOf({ ctrlKey: false, altKey: false, shiftKey: false, key: 'F9', code: 'F9' })).toBe('F9')
     expect(shortcutOf({ ctrlKey: false, altKey: false, shiftKey: false, key: 'a', code: 'KeyA' })).toBeNull()
     expect(shortcutOf({ ctrlKey: true, altKey: false, shiftKey: false, key: 'Control', code: 'ControlLeft' })).toBeNull()
+  })
+})
+
+describe('MultiExec routing', () => {
+  const targets = [
+    { id: 'a', appCursor: false, included: true },
+    { id: 'b', appCursor: true, included: true },
+    { id: 'c', appCursor: false, included: false }
+  ]
+  it('off: input stays in its terminal', () => {
+    expect(routeInput('a', 'ls\r', false, targets, false)).toEqual([{ id: 'a', data: 'ls\r' }])
+  })
+  it('on: goes to every terminal taking part, arrows in the mode each one expects', () => {
+    expect(routeInput('a', '\x1b[A\r', false, targets, true)).toEqual([
+      { id: 'a', data: '\x1b[A\r' },
+      { id: 'b', data: '\x1bOA\r' }
+    ])
+    // typed in vim (application mode) on b: a gets normal arrows
+    expect(routeInput('b', '\x1bOB', true, targets, true)).toEqual([
+      { id: 'a', data: '\x1b[B' },
+      { id: 'b', data: '\x1bOB' }
+    ])
+  })
+  it('a terminal left out only gets what is typed in it', () => {
+    expect(routeInput('c', 'whoami\r', false, targets, true)).toEqual([{ id: 'c', data: 'whoami\r' }])
   })
 })
 

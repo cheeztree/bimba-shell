@@ -5,6 +5,7 @@ import { SearchAddon } from '@xterm/addon-search'
 import type { SessionId } from '@shared/ipc'
 import { shortcutOf } from '@shared/macros'
 import { macroForShortcut, playMacro, recordInput, registerTerminal } from '../state/macros'
+import { sendInput } from '../state/multiexec'
 
 interface Props {
   sessionId: SessionId
@@ -109,8 +110,8 @@ export function TerminalView({ sessionId, active, closed, onCwd }: Props): React
           setSearchOpen(true)
           return false
         }
-        // Let the app handle Ctrl+Shift+T / Ctrl+Shift+W (new / close tab).
-        if (k === 't' || k === 'w') return false
+        // Let the app handle Ctrl+Shift+T / W (new / close tab) and M (MultiExec).
+        if (k === 't' || k === 'w' || k === 'm') return false
       }
       // Ctrl+Tab switches tabs.
       if (e.ctrlKey && e.key === 'Tab') return false
@@ -146,7 +147,7 @@ export function TerminalView({ sessionId, active, closed, onCwd }: Props): React
     hostRef.current!.addEventListener('mousedown', onMiddleDown)
 
     const dataSub = term.onData((d) => {
-      window.workbench.send('term:write', sessionId, d)
+      sendInput(sessionId, d, term.modes.applicationCursorKeysMode)
       recordInput(sessionId, d)
     })
     const unregister = registerTerminal(sessionId, {

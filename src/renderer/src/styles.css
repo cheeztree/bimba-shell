@@ -1192,3 +1192,20 @@ button.primary.danger { background: var(--danger); border-color: var(--danger); 
 .sb-tabs button { white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; min-width: 0; }
 .tn-row.sel .tn-error { color: #ffc2b8; }
 .tn-row.sel .tn-warning { color: #ffe08a; }
+
+/* MultiExec: every terminal side by side, input to all of them */
+.pane-body { position: absolute; inset: 0; }
+.multiexec-toggle { align-self: center; margin-right: 8px; padding: 3px 10px; }
+.multiexec-toggle.on { background: #8a2c2c; border-color: #c24040; color: #fff; }
+.workspace.multiexec { display: grid; grid-auto-rows: minmax(0, 1fr); gap: 4px; padding: 4px; background: #141518; }
+.workspace.multiexec .tab-pane { position: relative; inset: auto; display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--border); border-radius: 5px; overflow: hidden; background: #1e1e1e; }
+.workspace.multiexec .tab-pane[hidden] { display: none; }
+.workspace.multiexec .tab-pane.me-active { border-color: #c24040; box-shadow: 0 0 0 1px #c24040; }
+.workspace.multiexec .tab-pane.me-out .pane-body { opacity: 0.5; }
+.workspace.multiexec .pane-body { position: relative; flex: 1; min-height: 0; }
+.workspace.multiexec .dock, .workspace.multiexec .term-area > .splitter, .workspace.multiexec .dock-reveal { display: none; }
+.me-head { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; flex: none; background: #25272b; border-bottom: 1px solid var(--border); font-size: 12px; }
+.me-head .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok, #3fb950); }
+.tab-pane.me-out .me-head .dot { background: #5c626b; }
+.me-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.me-head .toggle { font-size: 11px; }

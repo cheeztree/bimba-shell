@@ -37,12 +37,17 @@ copia l'intera cartella).
 | Ctrl+Alt+H | File nascosti |
 | Ctrl+T / Ctrl+W / Ctrl+Tab | Nuova connessione rapida / chiudi tab / tab successiva |
 | Ctrl+Shift+E / Ctrl+Shift+B | Terminale ↔ file manager / barra sessioni |
+| Ctrl+Shift+M | MultiExec (scrivi in tutti i terminali) |
 
 Server SSH+SFTP di prova per test manuali: `node scripts/test-sshd.mts 2222` (utente `tester`, password `secret`; nella shell `cd <cartella>` aggiorna il pannello SFTP via OSC 7; `~/cinquantamila` contiene 50.000 file).
 
 ## Terminale
 
 Come in MobaXterm/PuTTY: selezionare del testo lo copia negli appunti. Il tasto destro (o il clic centrale) incolla: se c'è una selezione, incolla quella al prompt, quindi basta selezionare un comando e premere il tasto destro per riscriverlo. Ctrl+Shift+C / Ctrl+Shift+V copiano e incollano da tastiera, Ctrl+Shift+F cerca.
+
+## MultiExec
+
+Il pulsante **MultiExec** nella barra delle tab (o Ctrl+Shift+M, anche dal terminale) affianca in una griglia tutti i terminali aperti: quello che scrivi in uno va a tutti, compresi incolla e macro. Ogni terminale ha l'interruttore **Riceve** per escluderlo: un terminale escluso riceve solo quello che scrivi al suo interno. Il pulsante, rosso mentre MultiExec è attivo, indica quanti terminali ricevono; cliccalo (o Ctrl+Shift+M) per tornare alle tab. Le frecce vengono inviate a ciascun terminale nella modalità che si aspetta, anche se in uno c'è vim e negli altri la shell.
 
 ## Macro
 

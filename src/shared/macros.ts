@@ -174,6 +174,36 @@ export function toAppCursor(data: string): string {
   return data.replace(/\x1b\[([ABCDHF])/g, '\x1bO$1')
 }
 
+/** Back to the normal form of arrows / Home / End (input typed in a terminal in application cursor mode). */
+export function fromAppCursor(data: string): string {
+  return data.replace(/\x1bO([ABCDHF])/g, '\x1b[$1')
+}
+
+export interface InputTarget {
+  id: string
+  /** The terminal is in application cursor mode (vim, less…). */
+  appCursor: boolean
+  /** Takes part in MultiExec. */
+  included: boolean
+}
+
+/**
+ * MultiExec: where a piece of input goes. With MultiExec off, or typed in a terminal left out of it,
+ * only to the source; otherwise to every terminal taking part, each with arrows in the mode it expects.
+ */
+export function routeInput(
+  source: string,
+  data: string,
+  sourceAppCursor: boolean,
+  targets: InputTarget[],
+  multiExec: boolean
+): { id: string; data: string }[] {
+  const src = targets.find((t) => t.id === source)
+  if (!multiExec || !src?.included) return [{ id: source, data }]
+  const plain = sourceAppCursor ? fromAppCursor(data) : data
+  return targets.filter((t) => t.included).map((t) => ({ id: t.id, data: t.appCursor ? toAppCursor(plain) : plain }))
+}
+
 /** "Ctrl+Alt+1" style name of a key event (null for bare keys that can't be shortcuts). */
 export function shortcutOf(e: { ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey?: boolean; key: string; code?: string }): string | null {
   if (['Control', 'Alt', 'Shift', 'Meta', 'AltGraph'].includes(e.key)) return null
