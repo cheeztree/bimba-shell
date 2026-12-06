@@ -10,9 +10,14 @@ interface WbClip {
   readMarker(): string | null
   hasFiles(): boolean
   sequence(): number
+  /** DPAPI (CryptProtectData) for the current Windows user; older builds of the addon lack them. */
+  protect?(data: Buffer): Buffer
+  unprotect?(data: Buffer): Buffer
 }
 
 export interface NativeClipboard {
+  /** DPAPI for "Ricorda su questo PC"; null if the addon (or this function) isn't available. Throws on failure. */
+  readonly dpapi: { protect(data: Buffer): Buffer; unprotect(data: Buffer): Buffer } | null
   readonly loaded: boolean
   /** Last error from the addon (e.g. "Cannot open the clipboard (Windows error 5)"). */
   readonly lastError: string | undefined
@@ -71,6 +76,10 @@ export function loadNativeClipboard(candidates: string[], log: (msg: string) => 
     },
     get lastError() {
       return lastError
+    },
+    get dpapi() {
+      const a = addon
+      return a?.protect && a.unprotect ? { protect: (d: Buffer) => a.protect!(d), unprotect: (d: Buffer) => a.unprotect!(d) } : null
     },
     readFiles: () => call((a) => a.readFiles()),
     writeFiles: (paths, move, marker) => call((a) => a.writeFiles(paths, move, marker)) === true,

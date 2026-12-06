@@ -121,6 +121,11 @@ export interface LayoutSettings {
   showHidden: boolean
   /** Columns shown in file panels, in order. */
   columns: ColumnId[]
+  /** Saved-sessions sidebar. */
+  sidebarVisible: boolean
+  sidebarWidth: number
+  /** Sidebar folders shown collapsed. */
+  collapsedFolders: string[]
   /** Transfer queue panel at the bottom of the window: expanded or just the summary bar. */
   queueOpen: boolean
   queueHeight: number
@@ -157,6 +162,9 @@ export const DEFAULT_SETTINGS: Settings = {
     commanderSplit: 0.5,
     showHidden: false,
     columns: ['name', 'size', 'mtime', 'perms'],
+    sidebarVisible: true,
+    sidebarWidth: 250,
+    collapsedFolders: [],
     queueOpen: false,
     queueHeight: 220
   },
@@ -218,6 +226,65 @@ export interface QueueItem {
 
 export type QueueAction = 'pause' | 'resume' | 'cancel' | 'retry' | 'up' | 'down' | 'remove'
 
+/** Auth method of a saved session: never contains secrets (those live in the vault). */
+export type SavedAuth =
+  | { type: 'password' }
+  | { type: 'key'; privateKeyPath: string }
+  | { type: 'agent'; agent?: 'auto' | 'openssh' | 'pageant' }
+  | { type: 'keyboard-interactive' }
+
+export interface SavedSession {
+  id: string
+  name: string
+  /** Folder path with '/' separators ('' = top level), e.g. "Clienti/Rossi". */
+  folder: string
+  host: string
+  port: number
+  username: string
+  auth: SavedAuth
+  keepaliveInterval?: number
+  /** A password / passphrase for this session is stored in the vault. */
+  hasSecret: boolean
+  lastUsed?: number
+}
+
+/** What the editor sends: the saved fields without the computed ones. */
+export type SavedSessionInput = Omit<SavedSession, 'id' | 'hasSecret' | 'lastUsed'> & { id?: string }
+
+/** Password (auth password) or key passphrase to store with a session. */
+export type SecretUpdate = { kind: 'keep' } | { kind: 'set'; value: string } | { kind: 'clear' }
+
+export interface SavedState {
+  folders: string[]
+  sessions: SavedSession[]
+}
+
+export type FolderOp =
+  | { kind: 'create'; path: string }
+  | { kind: 'rename'; from: string; to: string }
+  /** Deletes the folder, its subfolders and every session inside. */
+  | { kind: 'delete'; path: string }
+
+export interface VaultStatus {
+  /** none = no master password yet; locked = exists but not unlocked in this run. */
+  state: 'none' | 'locked' | 'unlocked'
+  /** The key is kept for this Windows user on this PC (unlocks at startup without asking). */
+  remembered: boolean
+  /** Number of sessions with a stored secret (known only when unlocked). */
+  secrets: number
+}
+
+export interface ImportCandidate {
+  source: 'ssh-config' | 'putty'
+  name: string
+  host: string
+  port: number
+  username: string
+  auth: SavedAuth
+  /** A saved session with the same user/host/port already exists. */
+  exists: boolean
+}
+
 export interface ClipboardStatus {
   /** What a Ctrl+V would paste right now. */
   source: 'internal' | 'explorer' | 'none'
@@ -260,6 +327,26 @@ export interface InvokeChannels {
   'queue:action': (id: string, action: QueueAction) => void
   'queue:pauseAll': (paused: boolean) => void
   'queue:clearFinished': () => void
+  'vault:status': () => VaultStatus
+  /** Set the first master password. */
+  'vault:create': (password: string, remember: boolean) => VaultStatus
+  /** False if the password is wrong. */
+  'vault:unlock': (password: string, remember: boolean) => boolean
+  'vault:lock': () => VaultStatus
+  'vault:change': (oldPassword: string, newPassword: string) => boolean
+  'vault:forget': () => VaultStatus
+  /** Delete the vault and every stored password (forgotten master password). */
+  'vault:reset': () => VaultStatus
+  'saved:list': () => SavedState
+  'saved:save': (session: SavedSessionInput, secret: SecretUpdate) => { state: SavedState; id: string }
+  'saved:delete': (ids: string[]) => SavedState
+  'saved:move': (ids: string[], folder: string) => SavedState
+  'saved:duplicate': (id: string) => SavedState
+  'saved:folder': (op: FolderOp) => SavedState
+  /** Connect a saved session; its stored secret (if unlocked) never leaves the main process. */
+  'saved:connect': (id: string) => { sessionId: SessionId; title: string }
+  'import:scan': () => ImportCandidate[]
+  'import:apply': (items: ImportCandidate[]) => SavedState
 }
 
 /** Fire-and-forget channels renderer -> main (ipcRenderer.send). */
@@ -285,7 +372,10 @@ export const INVOKE_CHANNELS = [
   'fs:list', 'fs:home', 'fs:stat', 'fs:mkdir', 'fs:rename', 'fs:delete', 'fs:chmod', 'fs:complete',
   'settings:get', 'settings:set', 'ssh:hostId',
   'clip:copy', 'clip:paste', 'clip:prepareExplorer', 'clip:status', 'clip:writeText',
-  'queue:add', 'queue:list', 'queue:action', 'queue:pauseAll', 'queue:clearFinished'
+  'queue:add', 'queue:list', 'queue:action', 'queue:pauseAll', 'queue:clearFinished',
+  'vault:status', 'vault:create', 'vault:unlock', 'vault:lock', 'vault:change', 'vault:forget', 'vault:reset',
+  'saved:list', 'saved:save', 'saved:delete', 'saved:move', 'saved:duplicate', 'saved:folder', 'saved:connect',
+  'import:scan', 'import:apply'
 ] as const satisfies readonly (keyof InvokeChannels)[]
 export const SEND_CHANNELS = ['term:write', 'term:resize', 'drag:start'] as const satisfies readonly (keyof SendChannels)[]
 export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'queue:update', 'queue:removed'] as const satisfies readonly (keyof EventChannels)[]

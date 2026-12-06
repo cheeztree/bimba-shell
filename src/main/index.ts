@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell, type IpcMainInvokeEvent, type NativeImage } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, safeStorage, shell, type IpcMainInvokeEvent, type NativeImage } from 'electron'
 import type { EventChannels, FsRef, InvokeChannels, SendChannels } from '@shared/ipc'
 import { redirectElectronPaths, resolveDataPaths } from './paths'
 import { PromptBroker } from './PromptBroker'
@@ -15,6 +15,9 @@ import type { Endpoint } from './transfer/CopyEngine'
 import { TransferQueue, type EndpointLease } from './transfer/TransferQueue'
 import { RemoteFs } from './fs/RemoteFs'
 import { localPath } from './fs/paths'
+import { Vault } from './storage/Vault'
+import { SessionLibrary } from './sessions/SessionLibrary'
+import { scanPutty, scanSshConfig } from './sessions/importers'
 
 // Portable: everything (including Chromium's profile) lives in the data folder.
 const paths = resolveDataPaths()
@@ -72,6 +75,24 @@ const clip = new ClipboardService({
   stagingDir: join(paths.cache, 'clipboard')
 })
 void clip.cleanStaging()
+
+// Saved sessions + master-password vault. "Ricorda su questo PC" uses DPAPI for the current Windows
+// user straight from the native addon; Electron safeStorage is only a fallback (its key lives in
+// Chromium's "Local State", which is written lazily and lost if the app is killed right after).
+const dpapi = native.dpapi
+const vault = new Vault(
+  paths.vault,
+  join(paths.dataDir, 'vault.local.json'),
+  dpapi
+    ? { available: () => true, encrypt: (d) => dpapi.protect(d), decrypt: (d) => dpapi.unprotect(d) }
+    : {
+        available: () => safeStorage.isEncryptionAvailable(),
+        encrypt: (data) => safeStorage.encryptString(data.toString('base64')),
+        decrypt: (data) => Buffer.from(safeStorage.decryptString(data), 'base64')
+      }
+)
+const library = new SessionLibrary(paths.sessions, vault)
+const vaultReady = app.whenReady().then(() => vault.init())
 
 let dragIcon: NativeImage | null = null
 /** Icon shown under the cursor while dragging files out to Explorer (startDrag requires one). */
@@ -153,6 +174,50 @@ handle('queue:list', () => queue.list())
 handle('queue:action', (id, action) => queue.action(id, action))
 handle('queue:pauseAll', (paused) => queue.pauseAll(paused))
 handle('queue:clearFinished', () => queue.clearFinished())
+handle('vault:status', async () => {
+  await vaultReady
+  return vault.status()
+})
+handle('vault:create', async (password, remember) => {
+  await vaultReady
+  await vault.create(password, remember)
+  return vault.status()
+})
+handle('vault:unlock', async (password, remember) => {
+  await vaultReady
+  return vault.unlock(password, remember)
+})
+handle('vault:lock', () => {
+  vault.lock()
+  return vault.status()
+})
+handle('vault:change', (oldPw, newPw) => vault.change(oldPw, newPw))
+handle('vault:forget', async () => {
+  await vault.forget()
+  return vault.status()
+})
+handle('vault:reset', async () => {
+  await vault.reset()
+  return vault.status()
+})
+handle('saved:list', async () => {
+  await vaultReady
+  return library.list()
+})
+handle('saved:save', (s, secret) => library.save(s, secret))
+handle('saved:delete', (ids) => library.remove(ids))
+handle('saved:move', (ids, folder) => library.move(ids, folder))
+handle('saved:duplicate', (id) => library.duplicate(id))
+handle('saved:folder', (op) => library.folder(op))
+handle('saved:connect', async (id) => {
+  await vaultReady
+  const { opts, name } = await library.connectOptions(id)
+  const sessionId = await sessions.connect(opts)
+  void library.touch(id)
+  return { sessionId, title: name }
+})
+handle('import:scan', async () => library.markExisting([...(await scanSshConfig()), ...(await scanPutty())]))
+handle('import:apply', (items) => library.importSessions(items))
 listen('term:write', (id, data) => sessions.write(id, data))
 listen('term:resize', (id, cols, rows) => sessions.resize(id, cols, rows))
 // Local files dragged out of a panel: Windows performs the drag, so Explorer (or any app) can take them.

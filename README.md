@@ -41,10 +41,24 @@ Server SSH+SFTP di prova per test manuali: `node scripts/test-sshd.mts 2222` (ut
   lì dentro, altrove nel pannello per la cartella aperta. Tieni premuto Shift al rilascio per spostare.
   I file remoti non si possono trascinare direttamente in Esplora: usa Ctrl+C e poi Ctrl+V in Esplora.
 
+## Sessioni salvate e master password
+
+- Barra a sinistra (Ctrl+Shift+B per mostrarla/nasconderla, larghezza trascinabile): cartelle annidate, ricerca,
+  doppio clic o Invio per connettersi, F2 modifica, Canc elimina, Ins nuova sessione, menu contestuale per
+  duplicare, creare/rinominare/eliminare cartelle. Trascina sessioni e cartelle per riorganizzarle.
+- "Importa da ~/.ssh/config o PuTTY": legge `~/.ssh/config` (con `Include`, `Host *` e pattern come OpenSSH) e le
+  sessioni SSH di PuTTY dal registro. Le sessioni già presenti (stesso utente, host e porta) vengono saltate.
+- Le password e le passphrase si salvano solo cifrate con la master password (AES-256-GCM, chiave derivata con
+  scrypt) in `data\vault.json`. `data\sessions.json` non contiene segreti. Il segreto resta nel processo principale:
+  l'interfaccia non lo riceve mai.
+- "Ricorda su questo PC" protegge la chiave con DPAPI per l'utente Windows corrente (`data\vault.local.json`): su un
+  altro PC, o con un altro utente, la master password viene chiesta di nuovo. Ogni PC che ricorda ha una sua voce.
+- Master password dimenticata: "Password dimenticata?" elimina le password salvate; le sessioni restano.
+- Ctrl+T resta la connessione rapida senza salvataggio.
+
 ## Dati (portable)
 
 Tutto sta in `data\` accanto all'eseguibile (in sviluppo: nella cartella del progetto): host noti, sessioni,
-impostazioni, cache e profilo Chromium. Niente in `%APPDATA%`, salvo che la cartella non sia scrivibile.
-I segreti saranno cifrati con una master password (milestone 5).
+password cifrate, impostazioni, cache e profilo Chromium. Niente in `%APPDATA%`, salvo che la cartella non sia scrivibile.
 
 Vedi `docs/research.md` per le fonti e i comportamenti da replicare.

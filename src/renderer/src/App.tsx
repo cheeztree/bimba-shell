@@ -4,33 +4,45 @@ import { ConnectDialog } from './components/ConnectDialog'
 import { PromptHost } from './components/PromptHost'
 import { QueuePanel } from './components/QueuePanel'
 import { SessionView } from './components/SessionView'
-import { loadSettings } from './state/settings'
+import { Splitter } from './components/Splitter'
+import { Sidebar } from './components/sessions/Sidebar'
+import { askUnlock, unlockAtStartup, VaultHost } from './components/sessions/VaultDialogs'
+import { cleanIpcError, getLibrary, loadLibrary } from './state/library'
+import { loadSettings, updateLayout, useSettings } from './state/settings'
 
 interface Tab {
   key: string
   title: string
-  sessionId: SessionId
-  hostId: string
+  /** Missing while connecting (or if the connection failed). */
+  sessionId?: SessionId
+  hostId?: string
   status: SessionStatus
   viewMode: ViewMode
+  /** Saved session this tab was opened from (for "Riprova"). */
+  savedId?: string
 }
 
 export function App(): React.JSX.Element {
   const [tabs, setTabs] = useState<Tab[]>([])
   const [active, setActive] = useState<string | null>(null)
-  const [showConnect, setShowConnect] = useState(true)
+  const [showConnect, setShowConnect] = useState(false)
   const [connecting, setConnecting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<{ dataDir: string; portable: boolean } | null>(null)
+  const { layout } = useSettings()
 
   useEffect(() => {
     void loadSettings()
+    void loadLibrary().then(unlockAtStartup)
     void window.workbench.invoke('app:info').then(setInfo)
     return window.workbench.on('ssh:status', ({ sessionId, status }) =>
       setTabs((ts) => ts.map((t) => (t.sessionId === sessionId ? { ...t, status } : t)))
     )
   }, [])
 
+  const patchTab = (key: string, patch: Partial<Tab>): void => setTabs((ts) => ts.map((t) => (t.key === key ? { ...t, ...patch } : t)))
+
+  /** Quick connect (Ctrl+T dialog): errors stay in the dialog. */
   const connect = async (opts: ConnectOptions): Promise<void> => {
     setConnecting(true)
     setError(null)
@@ -51,18 +63,37 @@ export function App(): React.JSX.Element {
     }
   }
 
+  /** Saved session: the tab opens at once and shows progress / errors itself. */
+  const connectSaved = async (savedId: string, reuseKey?: string): Promise<void> => {
+    const s = getLibrary().saved.sessions.find((x) => x.id === savedId)
+    if (!s) return
+    const key = reuseKey ?? crypto.randomUUID()
+    const base: Tab = { key, title: s.name, status: { state: 'connecting' }, viewMode: 'terminal', savedId }
+    setTabs((ts) => (reuseKey ? ts.map((t) => (t.key === key ? base : t)) : [...ts, base]))
+    setActive(key)
+    if (s.hasSecret && getLibrary().vault.state === 'locked') {
+      await askUnlock(`"${s.name}" ha una password salvata: sblocca per usarla, oppure continua e la inserirai a mano.`)
+    }
+    try {
+      const { sessionId, title } = await window.workbench.invoke('saved:connect', savedId)
+      const hostId = await window.workbench.invoke('ssh:hostId', sessionId)
+      patchTab(key, { sessionId, hostId, title, status: { state: 'ready' } })
+    } catch (e) {
+      patchTab(key, { status: { state: 'error', message: cleanIpcError(e) } })
+    }
+  }
+
   const closeTab = useCallback((key: string) => {
     setTabs((ts) => {
       const tab = ts.find((t) => t.key === key)
-      if (tab) void window.workbench.invoke('ssh:disconnect', tab.sessionId)
+      if (tab?.sessionId) void window.workbench.invoke('ssh:disconnect', tab.sessionId)
       const rest = ts.filter((t) => t.key !== key)
       setActive((a) => (a === key ? (rest.at(-1)?.key ?? null) : a))
       return rest
     })
   }, [])
 
-  const setViewMode = (key: string, viewMode: ViewMode): void =>
-    setTabs((ts) => ts.map((t) => (t.key === key ? { ...t, viewMode } : t)))
+  const setViewMode = (key: string, viewMode: ViewMode): void => patchTab(key, { viewMode })
 
   // Global shortcuts. Inside the terminal, plain Ctrl+T / Ctrl+W belong to the shell,
   // so the terminal only lets Ctrl+Shift+T / Ctrl+Shift+W through (see TerminalView).
@@ -88,24 +119,40 @@ export function App(): React.JSX.Element {
         e.preventDefault()
         const t = tabs.find((x) => x.key === active)
         if (t) setViewMode(t.key, t.viewMode === 'terminal' ? 'files' : 'terminal')
+      } else if (e.shiftKey && k === 'b') {
+        // Ctrl+Shift+B: show / hide the sessions sidebar
+        e.preventDefault()
+        updateLayout({ sidebarVisible: !layout.sidebarVisible })
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [active, tabs, closeTab])
+  }, [active, tabs, closeTab, layout.sidebarVisible])
 
   const activeTab = tabs.find((t) => t.key === active)
 
   return (
     <div className="app">
       <div className="tabbar">
+        <button
+          className={`sidebar-toggle ${layout.sidebarVisible ? 'on' : ''}`}
+          onClick={() => updateLayout({ sidebarVisible: !layout.sidebarVisible })}
+          title="Sessioni salvate (Ctrl+Shift+B)"
+          aria-label="Mostra/nascondi sessioni salvate"
+          aria-pressed={layout.sidebarVisible}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M9 4v16" />
+          </svg>
+        </button>
         {tabs.map((t) => (
           <div
             key={t.key}
             className={`tab ${t.key === active ? 'active' : ''} ${t.status.state}`}
             onClick={() => setActive(t.key)}
             onAuxClick={(e) => e.button === 1 && closeTab(t.key)}
-            title={t.status.state === 'closed' ? 'Disconnesso' : t.title}
+            title={t.status.state === 'closed' ? 'Disconnesso' : t.status.state === 'error' ? t.status.message : t.title}
           >
             <span className="dot" />
             <span className="tab-title">{t.title}</span>
@@ -121,11 +168,11 @@ export function App(): React.JSX.Element {
             </button>
           </div>
         ))}
-        <button className="tab-new" onClick={() => setShowConnect(true)} title="Nuova connessione (Ctrl+T)">
+        <button className="tab-new" onClick={() => setShowConnect(true)} title="Connessione rapida (Ctrl+T)">
           +
         </button>
         <div className="spacer" />
-        {activeTab && (
+        {activeTab?.sessionId && (
           <div className="segmented tabbar-seg" role="group" aria-label="Vista (Ctrl+Shift+E)">
             <button className={activeTab.viewMode === 'terminal' ? 'on' : ''} onClick={() => setViewMode(activeTab.key, 'terminal')}>
               Terminale
@@ -142,40 +189,69 @@ export function App(): React.JSX.Element {
         )}
       </div>
 
-      <div className="workspace">
-        {tabs.map((t) => (
-          <div key={t.key} className="tab-pane" data-session={t.sessionId} hidden={t.key !== active}>
-            <SessionView
-              sessionId={t.sessionId}
-              hostId={t.hostId}
-              active={t.key === active}
-              closed={t.status.state === 'closed'}
-              viewMode={t.viewMode}
+      <div className="main-row">
+        {layout.sidebarVisible && (
+          <>
+            <Sidebar onConnect={(id) => void connectSaved(id)} onQuickConnect={() => setShowConnect(true)} />
+            <Splitter
+              direction="col"
+              onDrag={(x) => updateLayout({ sidebarWidth: Math.round(Math.max(170, Math.min(560, x))) })}
+              onDoubleClick={() => updateLayout({ sidebarWidth: 250 })}
             />
-          </div>
-        ))}
-        {tabs.length === 0 && !showConnect && (
-          <div className="empty">
-            <button onClick={() => setShowConnect(true)}>Nuova connessione (Ctrl+T)</button>
-          </div>
+          </>
         )}
+        <div className="workspace">
+          {tabs.map((t) => (
+            <div key={t.key} className="tab-pane" data-session={t.sessionId} hidden={t.key !== active}>
+              {t.sessionId && t.hostId ? (
+                <SessionView
+                  sessionId={t.sessionId}
+                  hostId={t.hostId}
+                  active={t.key === active}
+                  closed={t.status.state === 'closed'}
+                  viewMode={t.viewMode}
+                />
+              ) : (
+                <div className="connecting">
+                  {t.status.state === 'error' ? (
+                    <>
+                      <h3>Connessione a {t.title} non riuscita</h3>
+                      <div className="error">{t.status.message}</div>
+                      <div className="actions">
+                        <button onClick={() => closeTab(t.key)}>Chiudi</button>
+                        {t.savedId && (
+                          <button className="primary" onClick={() => void connectSaved(t.savedId!, t.key)}>
+                            Riprova
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="dim">Connessione a {t.title}…</p>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+          {tabs.length === 0 && !showConnect && (
+            <div className="empty">
+              <div className="empty-box">
+                <p className="dim">
+                  {layout.sidebarVisible ? 'Doppio clic su una sessione salvata per connetterti, oppure:' : 'Nessuna connessione aperta.'}
+                </p>
+                <button onClick={() => setShowConnect(true)}>Connessione rapida (Ctrl+T)</button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {showConnect && (
-        <ConnectDialog
-          busy={connecting}
-          error={error}
-          onConnect={connect}
-          onCancel={tabs.length ? () => setShowConnect(false) : undefined}
-        />
+        <ConnectDialog busy={connecting} error={error} onConnect={connect} onCancel={() => setShowConnect(false)} />
       )}
       <QueuePanel />
       <PromptHost />
+      <VaultHost />
     </div>
   )
-}
-
-function cleanIpcError(e: unknown): string {
-  const msg = e instanceof Error ? e.message : String(e)
-  return msg.replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, '')
 }

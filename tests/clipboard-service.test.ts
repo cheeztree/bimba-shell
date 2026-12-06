@@ -14,6 +14,7 @@ import { LocalFs } from '../src/main/fs/LocalFs'
 class FakeWinClipboard implements NativeClipboard {
   loaded = true
   lastError: string | undefined
+  dpapi = null
   denied = false
   data: { files?: string[]; move?: boolean; marker?: string; text?: string } = {}
   seq = 1
