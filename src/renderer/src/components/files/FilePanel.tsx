@@ -7,6 +7,7 @@ import { crumbs, joinPath, parentPath, sepOf, validName } from '../../lib/paths'
 import { formatDate, formatSize, isDirLike, permString, typeLabel } from '../../lib/format'
 import { ContextMenu, type MenuItem } from '../ContextMenu'
 import { ConfirmDialog, PropertiesDialog, TextPromptDialog } from './FileDialogs'
+import { SearchDialog } from './SearchDialog'
 
 const ROW_H = 24
 
@@ -77,6 +78,7 @@ type Dialog =
   | { kind: 'transfer'; entries: FileEntry[]; move: boolean }
   | { kind: 'mkdir' }
   | { kind: 'props'; entries: FileEntry[] }
+  | { kind: 'search' }
   | null
 
 export function FilePanel(props: FilePanelProps): React.JSX.Element {
@@ -343,6 +345,7 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
     else if (ctrl && !e.shiftKey && !e.altKey && k.toLowerCase() === 'x') clipCopy(true)
     else if (ctrl && !e.shiftKey && !e.altKey && k.toLowerCase() === 'v') void pasteHere()
     else if (ctrl && k.toLowerCase() === 'r') refresh()
+    else if (ctrl && !e.shiftKey && !e.altKey && k.toLowerCase() === 'f') setDialog({ kind: 'search' })
     else if ((k === 'F5' || k === 'F6') && props.otherPanel && !ctrl && !e.altKey) {
       const sel = selectedEntries()
       if (sel.length) setDialog({ kind: 'transfer', entries: sel, move: k === 'F6' || e.shiftKey })
@@ -544,6 +547,7 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
       { label: 'Nuova cartella', shortcut: 'F7', onClick: () => setDialog({ kind: 'mkdir' }) },
       { separator: true },
       { label: 'Aggiorna', shortcut: 'Ctrl+R', onClick: refresh },
+      { label: 'Cerca file…', shortcut: 'Ctrl+F', onClick: () => setDialog({ kind: 'search' }) },
       { label: 'Proprietà e permessi', shortcut: 'Alt+Invio', disabled: !sel.length, onClick: () => setDialog({ kind: 'props', entries: sel }) }
     ]
     setMenu({ x: e.clientX, y: e.clientY, items })
@@ -590,6 +594,12 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
         </button>
         <button className="icon" aria-label="Aggiorna (Ctrl+R)" title="Aggiorna (Ctrl+R)" onClick={refresh}>
           ⟳
+        </button>
+        <button className="icon" aria-label="Cerca file (Ctrl+F)" title="Cerca file in questa cartella e nelle sottocartelle (Ctrl+F)" onClick={() => setDialog({ kind: 'search' })}>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="6.5" />
+            <path d="m20 20-4.8-4.8" />
+          </svg>
         </button>
         {editingPath ? (
           <PathInput
@@ -766,6 +776,25 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
           onSubmit={(name) => {
             setDialog(null)
             void run(() => window.workbench.invoke('fs:mkdir', fsRef, joinPath(sep, shownPath, name))).then((ok) => ok && setFocusName(name))
+          }}
+        />
+      )}
+      {dialog?.kind === 'search' && (
+        <SearchDialog
+          fsRef={fsRef}
+          root={shownPath}
+          onClose={() => {
+            setDialog(null)
+            requestAnimationFrame(() => scrollRef.current?.focus())
+          }}
+          onOpenDir={(p) => navigate(p)}
+          onEdit={editFile}
+          onReveal={(e) => {
+            const dir = parentPath(sep, e.path) ?? e.path
+            if (dir === shownPath) setFocusName(e.name)
+            else navigate(dir, { focus: e.name })
+            setSelected(new Set([e.name]))
+            setAnchorName(e.name)
           }}
         />
       )}

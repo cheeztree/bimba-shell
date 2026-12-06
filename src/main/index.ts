@@ -22,6 +22,7 @@ import { scanPutty, scanSshConfig } from './sessions/importers'
 import { EditorService } from './editor/EditorService'
 import { MacroStore } from './sessions/MacroStore'
 import { TunnelService } from './tunnels/TunnelService'
+import { SearchService } from './search/SearchService'
 import { SshConnection, type Prompter } from './ssh/SshConnection'
 
 // Portable: everything (including Chromium's profile) lives in the data folder.
@@ -46,6 +47,7 @@ const sessions = new SessionManager(emit, knownHosts, prompts.ask)
 const settings = new SettingsStore(paths.settings)
 const localFs = new LocalFs()
 const fsFor = (ref: FsRef): FileSystem => (ref.kind === 'local' ? localFs : sessions.remoteFs(ref.sessionId))
+const search = new SearchService({ fsFor, emit: (u) => emit('search:update', u) })
 const endpointFor = (ref: FsRef): Endpoint => {
   if (ref.kind === 'local') return { fs: localFs, host: 'local' }
   const conn = sessions.get(ref.sessionId)
@@ -304,6 +306,8 @@ handle('macro:list', () => macros.list())
 handle('macro:save', (m) => macros.save(m))
 handle('macro:delete', (id) => macros.remove(id))
 handle('macro:move', (id, delta) => macros.move(id, delta))
+handle('search:start', (ref, query) => search.start(ref, query))
+handle('search:cancel', (id) => search.cancel(id))
 handle('tunnel:list', () => tunnels.list())
 handle('tunnel:save', (t) => tunnels.save(t))
 handle('tunnel:delete', (id) => tunnels.remove(id))
@@ -373,6 +377,7 @@ app.whenReady().then(createWindow)
 app.on('window-all-closed', () => {
   sessions.disconnectAll()
   tunnels.stopAll()
+  search.cancelAll()
   editor.dispose()
   app.quit()
 })

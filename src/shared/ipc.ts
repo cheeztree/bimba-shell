@@ -1,5 +1,6 @@
 import type { Macro, MacroInput } from './macros'
 import type { Tunnel, TunnelInput, TunnelState } from './tunnels'
+import type { SearchQuery, SearchUpdate } from './search'
 // Typed IPC contract shared by main, preload and renderer.
 // Only channels listed here can cross the context bridge.
 
@@ -413,6 +414,9 @@ export interface InvokeChannels {
   'tunnel:stop': (id: string) => void
   /** Start the tunnels marked "start when the app opens" (called once, after the vault prompt). */
   'tunnel:autostart': () => void
+  /** Starts a file search; results arrive as 'search:update' events with this id. */
+  'search:start': (ref: FsRef, query: SearchQuery) => string
+  'search:cancel': (id: string) => void
 }
 
 /** Fire-and-forget channels renderer -> main (ipcRenderer.send). */
@@ -434,6 +438,7 @@ export interface EventChannels {
   'edit:update': EditedFile
   'edit:removed': { id: string }
   'tunnel:update': TunnelState
+  'search:update': SearchUpdate
 }
 
 export const INVOKE_CHANNELS = [
@@ -447,10 +452,11 @@ export const INVOKE_CHANNELS = [
   'import:scan', 'import:apply',
   'edit:open', 'edit:openLocal', 'edit:list', 'edit:action',
   'macro:list', 'macro:save', 'macro:delete', 'macro:move',
-  'tunnel:list', 'tunnel:save', 'tunnel:delete', 'tunnel:start', 'tunnel:stop', 'tunnel:autostart'
+  'tunnel:list', 'tunnel:save', 'tunnel:delete', 'tunnel:start', 'tunnel:stop', 'tunnel:autostart',
+  'search:start', 'search:cancel'
 ] as const satisfies readonly (keyof InvokeChannels)[]
 export const SEND_CHANNELS = ['term:write', 'term:resize', 'drag:start'] as const satisfies readonly (keyof SendChannels)[]
-export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'queue:update', 'queue:removed', 'edit:update', 'edit:removed', 'tunnel:update'] as const satisfies readonly (keyof EventChannels)[]
+export const EVENT_CHANNELS = ['term:data', 'term:exit', 'ssh:status', 'prompt:request', 'queue:update', 'queue:removed', 'edit:update', 'edit:removed', 'tunnel:update', 'search:update'] as const satisfies readonly (keyof EventChannels)[]
 
 export interface WorkbenchApi {
   invoke<K extends keyof InvokeChannels>(

@@ -32,6 +32,7 @@ copia l'intera cartella).
 | F2, F7, F8 o Canc | Rinomina, nuova cartella, elimina (mai ricorsivo su `/`) |
 | Ctrl+C / Ctrl+X / Ctrl+V | Appunti di file (vedi sotto) |
 | Ctrl+R | Aggiorna |
+| Ctrl+F | Cerca file nella cartella e nelle sottocartelle |
 | Backspace, Alt+↑ / Alt+← / Alt+→ | Cartella superiore / indietro / avanti |
 | Ctrl+A, Ins o Spazio, Shift/Ctrl+clic | Selezione |
 | Ctrl+Alt+H | File nascosti |
@@ -66,6 +67,10 @@ Scheda **Tunnel** nella barra laterale (come MobaSSHTunnel). Ogni tunnel usa una
 - **Dinamico (SOCKS)**: un proxy SOCKS 4/4a/5 su questo PC; i programmi configurati per usarlo escono dal server.
 
 Per sicurezza la porta ascolta solo su questo PC (o solo sul localhost del server); **Accetta connessioni da altri computer** la apre alla rete, con un avviso. Se la porta è già occupata il tunnel si ferma subito, senza chiedere la password. Se la connessione cade, il tunnel si riconnette da solo (dopo 2, 5, 10, 30, 60 s) senza fare domande: una chiave host cambiata o una password rifiutata lo fermano con l'errore sulla riga. **Avvia all'apertura del programma** lo avvia dopo la richiesta della master password. Il numero sulla scheda indica i tunnel attivi. I tunnel stanno in `data/tunnels.json` (nessun segreto: la password resta nel vault o, se l'hai digitata, solo in memoria).
+
+## Ricerca file
+
+**Ctrl+F** in un pannello (o la lente accanto ad Aggiorna, o il menu col tasto destro) cerca nella cartella corrente e nelle sottocartelle, sul server o su questo PC. Nome: `*.log;*.conf` con i caratteri jolly, oppure una parte del nome (`nginx`), senza distinguere maiuscole e minuscole. Si può limitare a soli file o sole cartelle, alla data di modifica, e includere i nascosti. I risultati arrivano mentre la ricerca procede; doppio clic o Invio mostra l'elemento nel pannello, F4 apre un file nell'editor. La ricerca usa solo SFTP (funziona anche senza shell sul server), non segue i link alle cartelle (niente cicli), salta le cartelle non leggibili contandole e si ferma a 5000 risultati.
 
 ## Editor esterno
 
