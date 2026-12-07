@@ -142,13 +142,19 @@ describe('EditorService', () => {
     const a = await svc.open('s1', '/home/tester/app.log')
     writeFileSync(remote('/home/tester/app.log'), 'line 1\nline 2\n') // the server keeps writing
     const b = await svc.open('s1', '/home/tester/app.log')
-    expect(b.id).toBe(a.id)
-    expect(launched).toEqual([a.localPath, a.localPath])
-    expect(readFileSync(a.localPath, 'utf8')).toBe('line 1\nline 2\n')
-    expect(svc.list()).toHaveLength(1)
-    // fetching it is not a save: nothing goes back to the server
+    // a fresh copy in a new place, so even an editor that already shows the old one opens the new text
+    expect(b.id).not.toBe(a.id)
+    expect(b.localPath).not.toBe(a.localPath)
+    expect(launched).toEqual([a.localPath, b.localPath])
+    expect(readFileSync(b.localPath, 'utf8')).toBe('line 1\nline 2\n')
+    expect(readFileSync(a.localPath, 'utf8')).toBe('line 1\n') // left alone for the editor that shows it
+    expect(svc.list().map((f) => f.id)).toEqual([b.id])
+    // unchanged since: the same copy again
+    const c = await svc.open('s1', '/home/tester/app.log')
+    expect(c.id).toBe(b.id)
     await sleep(400)
-    expect(current(a.id)).toMatchObject({ state: 'watching', pending: false, uploads: 0 })
+    expect(current(b.id)).toMatchObject({ state: 'watching', pending: false, uploads: 0 })
+    expect(readFileSync(remote('/home/tester/app.log'), 'utf8')).toBe('line 1\nline 2\n')
     expect(asked).toBe(0)
   })
 

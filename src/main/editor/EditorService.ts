@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { watch, type FSWatcher } from 'node:fs'
-import { copyFile, mkdir, readFile, readdir, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { createReadStream, createWriteStream } from 'node:fs'
@@ -40,8 +40,6 @@ interface Entry {
   /** Uploads run one at a time; a save during an upload triggers one more pass. */
   busy: boolean
   again: boolean
-  /** Fetching the server's newer file over the local copy: its writes are not saves to upload. */
-  refreshing?: boolean
 }
 
 /**
@@ -64,15 +62,19 @@ export class EditorService {
   }
 
   async open(sessionId: SessionId, remotePath: string): Promise<EditedFile> {
-    // Same file again: bring the editor back on the local copy, fetched again first if the server's
-    // file changed meanwhile (a growing log) and the copy holds nothing that isn't uploaded yet.
     const existing = [...this.entries.values()].find(
       (e) => e.file.sessionId === sessionId && e.file.remotePath === remotePath && e.file.state !== 'closed'
     )
     if (existing) {
-      await this.refresh(existing).catch(() => undefined) // can't fetch it: the copy we have is still worth showing
-      await this.deps.launch(existing.file.localPath)
-      return { ...existing.file }
+      // Same file again: bring the editor back on the local copy (it may hold changes not uploaded yet)...
+      if (!(await this.outdated(existing).catch(() => false))) {
+        await this.deps.launch(existing.file.localPath)
+        return { ...existing.file }
+      }
+      // ...unless the server's file changed meanwhile (a growing log) and the copy has nothing of ours:
+      // then a fresh copy in a new place. Rewriting the old one is not enough: an editor that already
+      // shows it (Notepad++) just switches back to the old text, and Notepad never reloads.
+      this.retire(existing)
     }
 
     const fs = this.deps.remoteFs(sessionId)
@@ -190,36 +192,25 @@ export class EditorService {
     }, this.pollMs)
   }
 
-  /** Download the server's file again over a local copy that has no changes of its own. */
-  private async refresh(entry: Entry): Promise<void> {
+  /** The server's file changed since our last download/upload, and the local copy has no changes of its own. */
+  private async outdated(entry: Entry): Promise<boolean> {
     const file = entry.file
-    if (file.state !== 'watching' || file.pending || entry.busy || entry.refreshing) return
-    const fs = this.deps.remoteFs(file.sessionId)
-    const now = await fs.stat(file.remotePath)
-    if (now.mtime === entry.remote.mtime && now.size === entry.remote.size) return
+    if (file.state !== 'watching' || file.pending || entry.busy) return false
+    const now = await this.deps.remoteFs(file.sessionId).stat(file.remotePath)
+    if (now.mtime === entry.remote.mtime && now.size === entry.remote.size) return false
     const local = await readFile(file.localPath).catch(() => null)
-    if (!local || sha256(local) !== entry.hash) return // saved but not checked yet: the upload comes first
-    entry.refreshing = true
-    const tmp = join(this.deps.cacheDir, file.id, '.download.tmp')
-    try {
-      await pipeline(await fs.readStream(file.remotePath), createWriteStream(tmp))
-      const data = await readFile(tmp)
-      // the editor sees the new content at once, never a half-written file
-      await rename(tmp, file.localPath).catch(async () => {
-        await copyFile(tmp, file.localPath) // the editor holds the file open: rewrite it in place
-        await rm(tmp, { force: true })
-      })
-      entry.hash = sha256(data)
-      entry.remote = { size: now.size, mtime: now.mtime }
-      entry.seen = await this.localStamp(file.localPath)
-    } finally {
-      entry.refreshing = false
-      await rm(tmp, { force: true }).catch(() => undefined)
-    }
+    return !!local && sha256(local) === entry.hash // saved but not checked yet: the upload comes first
+  }
+
+  /** Stop following a copy that a fresh one replaces. It stays on disk for the editor that shows it. */
+  private retire(entry: Entry): void {
+    this.dispose(entry)
+    this.entries.delete(entry.file.id)
+    this.deps.emitRemoved(entry.file.id)
   }
 
   private async check(entry: Entry): Promise<void> {
-    if (entry.file.state === 'closed' || entry.refreshing || !this.entries.has(entry.file.id)) return
+    if (entry.file.state === 'closed' || !this.entries.has(entry.file.id)) return
     const stamp = await this.localStamp(entry.file.localPath)
     if (!stamp) return // mid-save (file renamed away): the next event will bring it back
     entry.seen = stamp
