@@ -1,6 +1,62 @@
-# BimbaShell
+<p align="center">
+  <img src="docs/images/logo.png" alt="BimbaShell" width="160">
+</p>
 
-Client SSH/SFTP portable per Windows: terminale a tab (stile MobaXterm) e file manager SFTP (stile WinSCP).
+<h1 align="center">BimbaShell</h1>
+
+<p align="center">
+  <b>Terminale SSH a schede e file manager SFTP in un'unica app portable per Windows.</b><br>
+  Il meglio di MobaXterm e WinSCP, senza installazione: un solo <code>.exe</code> da portare anche su chiavetta.
+</p>
+
+<p align="center">
+  <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white">
+  <img alt="Portable" src="https://img.shields.io/badge/portable-nessuna%20installazione-7c3aed">
+  <img alt="Electron" src="https://img.shields.io/badge/Electron-React%20%2B%20TypeScript-47848F?logo=electron&logoColor=white">
+  <img alt="SSH" src="https://img.shields.io/badge/SSH%20%C2%B7%20SFTP%20%C2%B7%20Tunnel%20%C2%B7%20X11-2ea44f">
+</p>
+
+<p align="center">
+  <img src="docs/images/terminale.png" alt="Terminale con pannello SFTP che segue la cartella e barra di monitoraggio" width="880">
+</p>
+
+## ✨ Cosa sa fare
+
+| | |
+| --- | --- |
+| 🖥️ **Terminale a schede** | xterm con rendering GPU, copia selezionando e incolla col tasto destro (come PuTTY), ricerca, MultiExec per scrivere in tutti i terminali insieme |
+| 📁 **File manager SFTP** | Modalità Explorer o Commander a due pannelli, F5/F6 copia/sposta, ricerca ricorsiva, editor esterno con caricamento automatico a ogni salvataggio |
+| 🔁 **Integrato con Esplora file** | Ctrl+C / Ctrl+V e drag & drop nei due sensi: i file remoti si incollano in Esplora e arrivano via SFTP mentre Windows li copia |
+| 🚚 **Coda trasferimenti** | Trasferimenti paralleli su connessioni dedicate, pausa e ripresa dal punto esatto, nuovi tentativi automatici, cartelle scaricate compresse al volo (tar.gz) |
+| 📂 **Pannello che segue il terminale** | Fai `cd` nella shell e il pannello SFTP ti segue (OSC 7) |
+| 📊 **Barra di monitoraggio** | CPU, memoria, rete, uptime, utenti e dischi del server, come in MobaXterm |
+| 🔐 **Sessioni e master password** | Cartelle di sessioni, password cifrate (scrypt + AES-256-GCM), import da `~/.ssh/config` e PuTTY, esportazione e importazione verso un altro PC |
+| 🛡️ **Sicuro di serie** | Verifica delle chiavi host (TOFU) con blocco se cambiano, interfaccia isolata (sandbox, contextIsolation), nessun segreto in chiaro su disco |
+| 🌐 **Tunnel SSH** | Locali (-L), remoti (-R) e SOCKS dinamici, con riconnessione automatica |
+| 🧩 **E ancora** | Macro registrabili, inoltro X11, tmux per non perdere la sessione, sincronizzazione cartelle, ripresa della sessione precedente, tema chiaro/scuro, layout trascinabile |
+
+<p align="center">
+  <img src="docs/images/file-manager.png" alt="File manager SFTP" width="880">
+</p>
+
+## 🚀 Come provarlo
+
+BimbaShell non si installa: tutto (sessioni, impostazioni, password cifrate) sta nella cartella `data\` accanto all'eseguibile.
+
+```powershell
+git clone https://github.com/cheeztree/bimba-shell.git
+cd bimba-shell
+npm install
+npm run dist        # crea release\BimbaShell-<versione>-portable.exe
+```
+
+Servono [Node.js](https://nodejs.org) 20+ e, per l'integrazione con gli appunti di Windows, i
+[Visual Studio Build Tools 2022](https://visualstudio.microsoft.com/visual-cpp-build-tools/) (carico di lavoro C++).
+Senza Build Tools l'app funziona lo stesso, ma copia/incolla e trascinamento restano interni all'app.
+
+---
+
+# 📖 Guida
 
 ## Sviluppo
 
@@ -52,7 +108,7 @@ Il contenuto del terminale e i programmi in esecuzione non tornano: quando la co
 
 ## Mantieni la sessione sul server (tmux)
 
-Nella sessione salvata, **Mantieni la sessione sul server (tmux)** fa girare il terminale dentro tmux sul server. Chiudendo la scheda, il programma o perdendo la connessione, la sessione resta viva: i comandi continuano, e alla riconnessione (anche da "Riprendi la sessione precedente" o con **Riprova**) si ritrova la stessa schermata con la stessa cartella. Ogni sessione salvata usa un suo nome tmux (`sshwb-…`; una seconda scheda della stessa sessione ne prende uno diverso). Per chiudere davvero la sessione sul server si scrive `exit`. Serve tmux installato sul server: se manca, si apre una shell normale con un avviso. Dentro tmux "Segui terminale" non riceve la cartella corrente (tmux non la inoltra).
+Nella sessione salvata, **Mantieni la sessione sul server (tmux)** fa girare il terminale dentro tmux sul server. Chiudendo la scheda, il programma o perdendo la connessione, la sessione resta viva: i comandi continuano, e alla riconnessione (anche da "Riprendi la sessione precedente" o con **Riprova**) si ritrova la stessa schermata con la stessa cartella. Ogni sessione salvata usa un suo nome tmux (`sshwb-…`; una seconda scheda della stessa sessione ne prende uno diverso). Per chiudere davvero la sessione sul server si scrive `exit`. Serve tmux installato sul server: se manca, si apre una shell normale con un avviso. Dentro tmux il pannello SFTP non riceve la cartella corrente (tmux non la inoltra).
 
 ## Tema
 
@@ -140,7 +196,7 @@ F4 (o doppio clic) su un file remoto lo scarica in `data/cache/edit/` e lo apre 
   finale, senza ripresa, e un file interrotto viene eliminato.
 - Trascina file tra i pannelli (anche tra due server) o da/verso Esplora file. Rilascia su una cartella per copiare
   lì dentro, altrove nel pannello per la cartella aperta. Tieni premuto Shift al rilascio per spostare.
-  I file remoti non si possono trascinare direttamente in Esplora: usa Ctrl+C e poi Ctrl+V in Esplora.
+  I file remoti trascinati in Esplora arrivano come con Ctrl+C / Ctrl+V: Esplora mostra l'avanzamento e li scarica via SFTP.
 
 ## Sessioni salvate e master password
 
