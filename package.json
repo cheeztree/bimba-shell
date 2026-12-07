@@ -1,6 +1,6 @@
 {
   "name": "ssh-workbench",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "BimbaShell: portable SSH terminal + SFTP file manager for Windows (MobaXterm + WinSCP in one app)",
   "main": "./out/main/index.js",
   "scripts": {
