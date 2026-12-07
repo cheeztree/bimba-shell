@@ -15,7 +15,7 @@
     "predev": "node scripts/build-native.mjs --if-missing"
   },
   "author": "",
-  "license": "UNLICENSED",
+  "license": "GPL-3.0-or-later",
   "type": "commonjs",
   "devDependencies": {
     "@types/node": "^26.6.11",

@@ -13,6 +13,7 @@
   <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white">
   <img alt="Portable" src="https://img.shields.io/badge/portable-nessuna%20installazione-7c3aed">
   <img alt="Electron" src="https://img.shields.io/badge/Electron-React%20%2B%20TypeScript-47848F?logo=electron&logoColor=white">
+  <a href="LICENSE"><img alt="Licenza GPL-3.0" src="https://img.shields.io/badge/licenza-GPL--3.0-blue"></a>
   <img alt="SSH" src="https://img.shields.io/badge/SSH%20%C2%B7%20SFTP%20%C2%B7%20Tunnel%20%C2%B7%20X11-2ea44f">
 </p>
 
@@ -227,3 +228,11 @@ Tutto sta in `data\` accanto all'eseguibile (in sviluppo: nella cartella del pro
 password cifrate, impostazioni, cache e profilo Chromium. Niente in `%APPDATA%`, salvo che la cartella non sia scrivibile.
 
 Vedi `docs/research.md` per le fonti e i comportamenti da replicare.
+
+## 📜 Licenza
+
+BimbaShell è software libero, distribuito con licenza [GNU GPL v3.0 o successiva](LICENSE): puoi usarlo, studiarlo,
+modificarlo e ridistribuirlo, ma ogni versione modificata che distribuisci deve restare libera, con il codice sorgente
+disponibile sotto la stessa licenza.
+
+Copyright © 2026 cheeztree
