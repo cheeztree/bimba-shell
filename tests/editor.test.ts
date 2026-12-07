@@ -136,14 +136,33 @@ describe('EditorService', () => {
     expect(readFileSync(remote('/home/tester/c.txt'), 'utf8')).toBe('mine')
   })
 
-  it('opening the same file again reuses the local copy', async () => {
-    writeFileSync(remote('/home/tester/again.txt'), 'x')
-    const a = await svc.open('s1', '/home/tester/again.txt')
-    writeFileSync(remote('/home/tester/again.txt'), 'changed') // not re-downloaded over local edits
-    const b = await svc.open('s1', '/home/tester/again.txt')
+  it('opening the same file again fetches what changed on the server (a growing log)', async () => {
+    writeFileSync(remote('/home/tester/app.log'), 'line 1\n')
+    utimesSync(remote('/home/tester/app.log'), T_OLD, T_OLD)
+    const a = await svc.open('s1', '/home/tester/app.log')
+    writeFileSync(remote('/home/tester/app.log'), 'line 1\nline 2\n') // the server keeps writing
+    const b = await svc.open('s1', '/home/tester/app.log')
     expect(b.id).toBe(a.id)
     expect(launched).toEqual([a.localPath, a.localPath])
+    expect(readFileSync(a.localPath, 'utf8')).toBe('line 1\nline 2\n')
     expect(svc.list()).toHaveLength(1)
+    // fetching it is not a save: nothing goes back to the server
+    await sleep(400)
+    expect(current(a.id)).toMatchObject({ state: 'watching', pending: false, uploads: 0 })
+    expect(asked).toBe(0)
+  })
+
+  it('opening the same file again keeps local changes not uploaded yet', async () => {
+    writeFileSync(remote('/home/tester/again.txt'), 'x')
+    utimesSync(remote('/home/tester/again.txt'), T_OLD, T_OLD)
+    answer = false
+    const a = await svc.open('s1', '/home/tester/again.txt')
+    writeFileSync(remote('/home/tester/again.txt'), 'changed on server')
+    writeFileSync(a.localPath, 'my edit') // refused upload: stays pending
+    await until(() => current(a.id).state === 'error')
+    await svc.open('s1', '/home/tester/again.txt')
+    expect(readFileSync(a.localPath, 'utf8')).toBe('my edit')
+    expect(launched).toEqual([a.localPath, a.localPath])
   })
 
   it('refuses folders and missing files without leaving entries', async () => {
