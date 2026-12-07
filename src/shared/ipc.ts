@@ -279,6 +279,8 @@ export interface QueueItem {
   refresh: { ref: FsRef; path: string }[]
   /** How the remote side is reached: own SSH connection, or an extra channel on the main one. */
   via?: 'connection' | 'channel'
+  /** Copied by another program (Explorer reading the files pasted or dropped there): only cancel. */
+  external?: boolean
 }
 
 /** A remote file open in the external editor: every save is uploaded back. */

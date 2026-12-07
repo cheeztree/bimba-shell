@@ -43,12 +43,34 @@ export interface AddOptions {
   onDone?: (r: CopyResult) => Promise<void> | void
 }
 
+/** Progress of a copy done by another program (see TransferQueue.track). */
+export interface ExternalTransfer {
+  readonly id: string
+  progress(p: { bytesDone: number; filesDone: number; current?: string }): void
+  finish(state: 'done' | 'error' | 'cancelled', error?: string): void
+  readonly finished: boolean
+}
+
+export interface TrackOptions {
+  title: string
+  direction: QueueItem['direction']
+  source: FsRef
+  targetLabel: string
+  destDir: string
+  bytesTotal: number
+  filesTotal: number
+  /** The user cancelled it from the queue. */
+  onCancel: () => void
+}
+
 interface Job {
   item: QueueItem
   req: TransferRequest
   opts: AddOptions
   resume: ResumeState
   ac?: AbortController
+  /** External item: stops the other program's copy. */
+  cancelExternal?: () => void
   /** What the user asked while it was running. */
   stopIntent?: 'pause' | 'cancel'
   retryTimer?: ReturnType<typeof setTimeout>
@@ -148,6 +170,65 @@ export class TransferQueue {
     return { id, done }
   }
 
+  /**
+   * Shows in the queue a copy that another program does (Explorer reading the virtual files pasted or
+   * dropped there): it runs outside the queue (no slot, pause or retry), the caller reports its progress.
+   */
+  track(o: TrackOptions): ExternalTransfer {
+    let settle!: (r: CopyResult | null) => void
+    const done = new Promise<CopyResult | null>((r) => (settle = r))
+    const job: Job = {
+      req: { source: { kind: 'local' }, target: { kind: 'local' }, paths: [], destDir: o.destDir, move: false },
+      opts: {},
+      resume: newResumeState(),
+      done,
+      settle,
+      speedSample: { t: 0, bytes: 0 },
+      lastEmit: 0,
+      cancelExternal: o.onCancel,
+      item: {
+        id: randomUUID(),
+        title: o.title,
+        direction: o.direction,
+        move: false,
+        sourceLabel: this.deps.label(o.source),
+        targetLabel: o.targetLabel,
+        destDir: o.destDir,
+        state: 'running',
+        bytesDone: 0,
+        bytesTotal: o.bytesTotal,
+        filesDone: 0,
+        filesTotal: o.filesTotal,
+        speed: 0,
+        attempt: 1,
+        maxAttempts: 1,
+        errors: [],
+        skipped: 0,
+        refresh: [],
+        external: true
+      }
+    }
+    this.jobs.push(job)
+    this.emit(job, true)
+    const isFinished = (): boolean => FINISHED.includes(job.item.state)
+    return {
+      id: job.item.id,
+      progress: (p) => {
+        if (isFinished()) return
+        this.onProgress(job, { bytesDone: p.bytesDone, bytesTotal: o.bytesTotal, filesDone: p.filesDone, filesTotal: o.filesTotal, current: p.current } as CopyProgress)
+      },
+      finish: (state, error) => {
+        if (isFinished()) return
+        job.item.error = error
+        if (state === 'done') Object.assign(job.item, { bytesDone: o.bytesTotal, filesDone: o.filesTotal })
+        this.finish(job, state, null)
+      },
+      get finished() {
+        return isFinished()
+      }
+    }
+  }
+
   /** Resolves when nothing is queued or running (tests, shutdown). */
   async whenIdle(): Promise<void> {
     while (this.jobs.some((j) => ['queued', 'running', 'retrying'].includes(j.item.state))) {
@@ -160,6 +241,16 @@ export class TransferQueue {
     const job = this.jobs.find((j) => j.item.id === id)
     if (!job) return
     const s = job.item.state
+    if (job.item.external) {
+      if (action === 'cancel' && !FINISHED.includes(s)) {
+        job.cancelExternal?.()
+        this.finish(job, 'cancelled', null)
+      } else if (action === 'remove' && FINISHED.includes(s)) {
+        this.jobs = this.jobs.filter((x) => x !== job)
+        this.deps.emitRemoved([id])
+      }
+      return
+    }
     switch (action) {
       case 'pause':
         if (s === 'running') {
@@ -224,7 +315,7 @@ export class TransferQueue {
   }
 
   private pump(): void {
-    let running = this.jobs.filter((j) => j.item.state === 'running').length
+    let running = this.jobs.filter((j) => j.item.state === 'running' && !j.item.external).length
     for (const job of this.jobs) {
       if (running >= this.maxParallel) break
       if (job.item.state !== 'queued') continue

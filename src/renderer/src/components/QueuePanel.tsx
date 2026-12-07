@@ -203,7 +203,7 @@ function Row({ item: i, first, last, act }: { item: QueueItem; first: boolean; l
             </button>
           </>
         )}
-        {(i.state === 'running' || i.state === 'queued' || i.state === 'retrying') && (
+        {!i.external && (i.state === 'running' || i.state === 'queued' || i.state === 'retrying') && (
           <button className="icon" title="Pausa" aria-label="Pausa" onClick={() => act(i.id, 'pause')}>
             ⏸
           </button>
@@ -213,7 +213,7 @@ function Row({ item: i, first, last, act }: { item: QueueItem; first: boolean; l
             ▶
           </button>
         )}
-        {(i.state === 'error' || i.state === 'cancelled' || i.state === 'retrying') && (
+        {!i.external && (i.state === 'error' || i.state === 'cancelled' || i.state === 'retrying') && (
           <button className="icon" title="Riprova" aria-label="Riprova" onClick={() => act(i.id, 'retry')}>
             ⟳
           </button>

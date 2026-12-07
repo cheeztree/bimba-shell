@@ -245,4 +245,63 @@ describe('ClipboardService', () => {
     expect(opened).toEqual([join(work, 'src', 'dir', 'c.txt')]) // opened once for both reads
     handler({ req: 4, offer: 1, index: 2, offset: 0, length: 0, close: true })
   })
+
+  it("Explorer's copy of virtual files shows in the queue with its progress, and can be cancelled there", async () => {
+    type Handler = Parameters<NativeVirtual['setHandler']>[0]
+    let handler: Handler = () => {}
+    const replies = new Map<number, Buffer | null>()
+    let offerId = 0
+    win.virtual = {
+      setHandler: (fn) => ((handler = fn), true),
+      offer: (id, marker, text) => {
+        win.data = { marker, text }
+        win.seq++
+        offerId = id
+        return true
+      },
+      respond: (req, data) => void replies.set(req, data),
+      status: () => ({ offer: offerId, hr: 0, owned: true }),
+      selfTest: () => true
+    }
+    svc = new ClipboardService({
+      native: win,
+      readText: async () => win.data.text ?? '',
+      writeText: (t) => win.external({ text: t }),
+      endpoint: () => ({ fs: lfs, host: 'local' }),
+      queue,
+      stagingDir: join(work, 'staging'),
+      openRemote: async (_ref, path) => {
+        const buf = readFileSync(path)
+        return { read: async (o, l) => buf.subarray(o, o + l), close: () => {} }
+      }
+    })
+    writeFileSync(join(work, 'src', 'big.bin'), Buffer.alloc(1000, 7))
+    const R = { kind: 'remote', sessionId: 's1' } as const
+    const tick = () => new Promise((r) => setTimeout(r, 30))
+    svc.copy(R, [join(work, 'src', 'b.txt'), join(work, 'src', 'big.bin')], false)
+    await svc.prepareExplorer(false)
+    expect(items.size).toBe(0) // nothing until Explorer starts reading
+    handler({ req: 1, offer: 1, index: 1, offset: 0, length: 400, close: false })
+    await tick()
+    let it1 = queue.list()[0]
+    expect(it1).toMatchObject({ external: true, state: 'running', title: 'Copia 2 elementi in Esplora risorse', bytesTotal: 1001, bytesDone: 400, filesTotal: 2, direction: 'down' })
+    handler({ req: 2, offer: 1, index: 1, offset: 400, length: 4096, close: false })
+    handler({ req: 3, offer: 1, index: 0, offset: 0, length: 4096, close: false })
+    await tick()
+    it1 = queue.list().find((i) => i.id === it1.id)!
+    expect(it1).toMatchObject({ state: 'done', bytesDone: 1001, filesDone: 2 })
+    // a second paste of the same copy is a new item; cancelling it makes Explorer's next read fail
+    handler({ req: 4, offer: 1, index: 1, offset: 0, length: 100, close: false })
+    await tick()
+    const it2 = [...items.values()].find((i) => i.id !== it1.id)!
+    expect(it2.state).toBe('running')
+    queue.action(it2.id, 'pause') // not possible for Explorer's copy
+    expect(items.get(it2.id)!.state).toBe('running')
+    queue.action(it2.id, 'cancel')
+    expect(items.get(it2.id)!.state).toBe('cancelled')
+    handler({ req: 5, offer: 1, index: 1, offset: 100, length: 100, close: false })
+    await tick()
+    expect(replies.get(5)).toBeNull()
+    await queue.whenIdle()
+  })
 })

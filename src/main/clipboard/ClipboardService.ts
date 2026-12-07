@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import type { ClipboardStatus, FsRef, PasteOutcome } from '@shared/ipc'
 import { parseClipboardPath } from '@shared/clipboard'
 import type { Endpoint } from '../transfer/CopyEngine'
-import type { TransferQueue } from '../transfer/TransferQueue'
+import type { ExternalTransfer, TransferQueue } from '../transfer/TransferQueue'
 import type { DragResult, NativeClipboard, VirtualRequest } from './nativeClipboard'
 import { buildVirtualItems, PrefetchReader, type RemoteFile, type VirtualItem } from './virtualFiles'
 
@@ -50,6 +50,29 @@ interface InternalClip {
   virtual?: Promise<boolean>
 }
 
+/** An offer being copied by Explorer, shown as a queue item. */
+interface OfferCopy {
+  t: ExternalTransfer
+  /** File index -> bytes read so far (highest end read). */
+  got: Map<number, number>
+  idle?: ReturnType<typeof setTimeout>
+  cancelled: boolean
+  /** Last read asked by Explorer (ms epoch). */
+  lastRead: number
+}
+
+interface Offer {
+  ref: FsRef
+  items: VirtualItem[]
+  paths: string[]
+  copy?: OfferCopy
+}
+
+/** Explorer stopped reading before the end (cancelled, or files skipped in its conflict dialog). */
+export const EXTERNAL_IDLE_MS = 20_000
+/** After a cancel from the queue, reads stay refused until Explorer has been quiet this long. */
+const CANCEL_HOLD_MS = 3000
+
 /** Remote copies up to this size are staged for Explorer automatically when the window loses focus. */
 export const AUTO_STAGE_MAX_BYTES = 100 * 1024 * 1024
 const AUTO_STAGE_MAX_ENTRIES = 5000
@@ -57,7 +80,7 @@ const AUTO_STAGE_MAX_ENTRIES = 5000
 export class ClipboardService {
   private clip: InternalClip | null = null
   /** Offers still readable by Explorer (a copy in progress keeps reading after the next Ctrl+C). */
-  private offers = new Map<number, { ref: FsRef; items: VirtualItem[]; paths: string[] }>()
+  private offers = new Map<number, Offer>()
   private readers = new Map<string, Promise<PrefetchReader>>()
   private nextOffer = 1
   private selfTestWaiters: ((report: string) => void)[] = []
@@ -103,7 +126,7 @@ export class ClipboardService {
     return v.startDrag(id, randomUUID(), paths.join('\n'), items.map(({ name, size, mtime, dir }) => ({ name, size, mtime, dir })))
   }
 
-  private addOffer(o: { ref: FsRef; items: VirtualItem[]; paths: string[] }): number {
+  private addOffer(o: Offer): number {
     const id = this.nextOffer++
     this.offers.set(id, o)
     // Explorer may still be copying from an older offer in the background: keep the last ones
@@ -120,22 +143,84 @@ export class ClipboardService {
       void rd?.then((x) => x.close(), () => undefined)
       return
     }
+    let copy: OfferCopy | undefined
     const v = this.deps.native.virtual!
     try {
       const offer = this.offers.get(r.offer)
       const item = offer?.items[r.index]
       if (!offer || !item || item.dir || !this.deps.openRemote) throw new Error('unknown virtual file')
+      copy = this.copyOf(r.offer, offer)
+      if (copy.cancelled) throw new Error('copy cancelled from the queue')
       let rd = this.readers.get(key)
       if (!rd) {
         rd = this.deps.openRemote(offer.ref, item.path).then((file) => new PrefetchReader(file, item.size))
         rd.catch(() => this.readers.delete(key))
         this.readers.set(key, rd)
       }
-      v.respond(r.req, await (await rd).read(r.offset, r.length))
+      const data = await (await rd).read(r.offset, r.length)
+      v.respond(r.req, data)
+      if (r.length > 0) this.copyProgress(offer, copy, r.index, r.offset + data.length)
     } catch (e) {
       console.warn('virtual file read:', (e as Error).message)
       v.respond(r.req, null)
+      if (copy && !copy.cancelled && !copy.t.finished) {
+        clearTimeout(copy.idle)
+        copy.t.finish('error', (e as Error).message)
+      }
     }
+  }
+
+  /** The queue item of Explorer's copy of an offer: a new one on the first read (and on each new paste). */
+  private copyOf(id: number, offer: Offer): OfferCopy {
+    const prev = offer.copy
+    if (prev && !prev.t.finished) return (prev.lastRead = Date.now()), prev
+    // cancelled from the queue: Explorer's reads keep failing until it gives up (no new item meanwhile)
+    if (prev?.cancelled && Date.now() - prev.lastRead < CANCEL_HOLD_MS) return (prev.lastRead = Date.now()), prev
+    const files = offer.items.filter((i) => !i.dir)
+    const top = offer.paths.length === 1 ? `"${offer.items[0]?.name ?? offer.paths[0]}"` : `${offer.paths.length} elementi`
+    const copy: OfferCopy = {
+      got: new Map(),
+      cancelled: false,
+      lastRead: Date.now(),
+      t: this.deps.queue.track({
+        title: `Copia ${top} in Esplora risorse`,
+        direction: 'down',
+        source: offer.ref,
+        targetLabel: 'Esplora risorse',
+        destDir: 'Esplora risorse',
+        bytesTotal: files.reduce((n, i) => n + i.size, 0),
+        filesTotal: files.length,
+        onCancel: () => {
+          copy.cancelled = true
+          clearTimeout(copy.idle)
+          for (const [k, rd] of this.readers) {
+            if (!k.startsWith(id + ':')) continue
+            this.readers.delete(k)
+            void rd.then((x) => x.close(), () => undefined)
+          }
+        }
+      })
+    }
+    offer.copy = copy
+    return copy
+  }
+
+  private copyProgress(offer: Offer, copy: OfferCopy, index: number, end: number): void {
+    if (copy.t.finished) return
+    copy.got.set(index, Math.max(copy.got.get(index) ?? 0, end))
+    let bytesDone = 0
+    let filesDone = 0
+    offer.items.forEach((it, i) => {
+      if (it.dir) return
+      const g = Math.min(it.size, copy.got.get(i) ?? 0)
+      bytesDone += g
+      if (g >= it.size && (it.size > 0 || copy.got.has(i))) filesDone++
+    })
+    const total = offer.items.reduce((n, i) => n + (i.dir ? 0 : i.size), 0)
+    clearTimeout(copy.idle)
+    if (bytesDone >= total) return copy.t.finish('done')
+    copy.t.progress({ bytesDone, filesDone, current: offer.items[index]?.name })
+    copy.idle = setTimeout(() => copy.t.finish('cancelled', 'Copia interrotta in Esplora risorse (annullata o file saltati)'), EXTERNAL_IDLE_MS)
   }
 
   /** Lists the copied remote files and puts them on the clipboard as virtual files. */
