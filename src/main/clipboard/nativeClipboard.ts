@@ -19,8 +19,21 @@ interface WbClip {
   respond?(req: number, data: Buffer | null): boolean
   virtualStatus?(): VirtualStatus
   selfTest?(): true
-  startDrag?(id: number, marker: string, text: string): true
+  startDrag?(id: number, marker: string, text: string, items: VirtualItemInfo[]): DragResult
   respondList?(req: number, items: VirtualItemInfo[] | null): boolean
+}
+
+/**
+ * How a drag of virtual files ended. effect != 0: dropped outside the app (Explorer copies the files).
+ * own: released over the app itself at screen point x, y (physical pixels), handled by the app.
+ * Neither: cancelled (Esc) or the button was already up.
+ */
+export interface DragResult {
+  effect: number
+  own: boolean
+  shift?: boolean
+  x?: number
+  y?: number
 }
 
 export interface VirtualItemInfo {
@@ -35,14 +48,7 @@ export interface VirtualListRequest {
   offer: number
   list: true
 }
-/** A drag of virtual files ended; effect 0 = cancelled or not dropped. */
-export interface VirtualDragEnd {
-  offer: number
-  dragEnd: true
-  effect: number
-  hr: number
-}
-export type VirtualEvent = VirtualRequest | VirtualListRequest | VirtualDragEnd | { selftest: string }
+export type VirtualEvent = VirtualRequest | VirtualListRequest | { selftest: string }
 
 /** Explorer wants bytes of file `index` of offer `offer` (or released that stream: close). */
 export interface VirtualRequest {
@@ -67,7 +73,8 @@ export interface NativeVirtual {
   status(): VirtualStatus | undefined
   selfTest(): boolean
   /** Drag & drop of virtual files (older addons lack it). */
-  startDrag?(id: number, marker: string, text: string): boolean
+  /** Runs the whole drag (blocks until the button is released). Throws if Windows refuses it. */
+  startDrag?(id: number, marker: string, text: string, items: VirtualItemInfo[]): DragResult
   respondList?(req: number, items: VirtualItemInfo[] | null): void
 }
 
@@ -150,7 +157,7 @@ export function loadNativeClipboard(candidates: string[], log: (msg: string) => 
         selfTest: () => call(() => a.selfTest!()) === true,
         ...(a.startDrag && a.respondList
           ? {
-              startDrag: (id: number, marker: string, text: string) => call(() => a.startDrag!(id, marker, text)) === true,
+              startDrag: (id: number, marker: string, text: string, items: VirtualItemInfo[]) => a.startDrag!(id, marker, text, items),
               respondList: (req: number, items: VirtualItemInfo[] | null) => void call(() => a.respondList!(req, items))
             }
           : {})

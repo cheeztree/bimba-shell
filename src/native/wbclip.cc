@@ -212,6 +212,8 @@ static std::atomic<uint32_t> g_nextReq{1};
 static napi_threadsafe_function g_tsfn = nullptr;
 static HWND g_staWnd = nullptr;
 static DWORD g_staThread = 0;
+// The UI thread is inside DoDragDrop: JavaScript can't answer reads until the drag is over.
+static std::atomic<bool> g_uiDragActive{false};
 static std::atomic<long> g_lastHr{0};
 static std::atomic<uint32_t> g_currentOffer{0};
 static std::wstring g_currentMarker;  // guarded by g_mu
@@ -282,6 +284,15 @@ class VStream : public IStream {
     if (pcbRead) *pcbRead = 0;
     if (!pv) return STG_E_INVALIDPOINTER;
     if (pos_ >= size_ || cb == 0) return S_FALSE;
+    if (g_uiDragActive) {
+      // Explorer copies in the background right after the drop; JS is free again as soon as DoDragDrop
+      // returns. A target that reads synchronously inside Drop would wait forever: give up after 5 s.
+      static HANDLE never = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+      DWORD idx = 0;
+      for (int i = 0; i < 100 && g_uiDragActive; i++)
+        CoWaitForMultipleHandles(COWAIT_DISPATCH_CALLS | COWAIT_DISPATCH_WINDOW_MESSAGES, 50, 1, &never, &idx);
+      if (g_uiDragActive) return STG_E_READFAULT;
+    }
     ULONG want = static_cast<ULONG>(std::min<uint64_t>(std::min<ULONG>(cb, 4u << 20), size_ - pos_));
     Request* r = new Request();
     r->reqId = g_nextReq++;
@@ -572,10 +583,26 @@ class VDropSource : public IDropSource {
   }
   HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL esc, DWORD keys) override {
     if (esc) return DRAGDROP_S_CANCEL;
-    if (!(keys & (MK_LBUTTON | MK_RBUTTON))) return DRAGDROP_S_DROP;
-    return S_OK;
+    if (keys & (MK_LBUTTON | MK_RBUTTON)) return S_OK;
+    GetCursorPos(&pt);
+    shift = (keys & MK_SHIFT) != 0;
+    if (CursorOverOwnWindow()) {
+      own = true;  // released on the app itself: the app handles it at this point (see startDrag)
+      return DRAGDROP_S_CANCEL;
+    }
+    return DRAGDROP_S_DROP;
   }
-  HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) override { return DRAGDROP_S_USEDEFAULTCURSORS; }
+  HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) override {
+    if (CursorOverOwnWindow()) {
+      SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+      return S_OK;
+    }
+    return DRAGDROP_S_USEDEFAULTCURSORS;
+  }
+
+  bool own = false;
+  bool shift = false;
+  POINT pt{0, 0};
 
  private:
   LONG refs_ = 1;
@@ -638,6 +665,12 @@ static void RunSelfTest() {
   Post(r);
 }
 
+struct DragMake {
+  Offer* offer = nullptr;
+  IStream* stream = nullptr;
+  HANDLE ready = nullptr;
+};
+
 static LRESULT CALLBACK StaWndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
   if (msg == WM_WB_OFFER) {
     Offer* o = reinterpret_cast<Offer*>(l);
@@ -658,30 +691,12 @@ static LRESULT CALLBACK StaWndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     return 0;
   }
   if (msg == WM_WB_DRAG) {
-    // Drag started in the app (mouse button still down on the UI thread). DoDragDrop runs here, with
-    // this thread's input attached to the UI thread's so it sees the button and takes the capture;
-    // the UI thread (Chromium, JavaScript) stays free to answer reads and to handle drops on the app.
-    Offer* o = reinterpret_cast<Offer*>(l);
-    DWORD ui = static_cast<DWORD>(w);
-    uint32_t id = o->id;
-    VDataObject* obj = new VDataObject(o);
-    int vk = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
-    DWORD effect = DROPEFFECT_NONE;
-    HRESULT hr = S_FALSE;
-    if (GetAsyncKeyState(vk) & 0x8000) {
-      bool attached = ui && ui != GetCurrentThreadId() && AttachThreadInput(GetCurrentThreadId(), ui, TRUE);
-      VDropSource* src = new VDropSource();
-      hr = DoDragDrop(obj, src, DROPEFFECT_COPY, &effect);
-      src->Release();
-      if (attached) AttachThreadInput(GetCurrentThreadId(), ui, FALSE);
-    }
-    obj->Release();  // Explorer keeps its own reference while it copies in the background
-    Request* r = new Request();
-    r->offer = id;
-    r->dragEnd = true;
-    r->effect = hr == DRAGDROP_S_DROP ? effect : 0;
-    r->hr = hr;
-    Post(r);
+    // The data object lives on this thread (its reads wait for JS); the UI thread drags a proxy of it.
+    DragMake* m = reinterpret_cast<DragMake*>(l);
+    VDataObject* obj = new VDataObject(m->offer);
+    if (FAILED(CoMarshalInterThreadInterfaceInStream(IID_IDataObject, static_cast<IDataObject*>(obj), &m->stream))) m->stream = nullptr;
+    obj->Release();  // the marshaled reference keeps it alive
+    SetEvent(m->ready);
     return 0;
   }
   return DefWindowProcW(h, msg, w, l);
@@ -858,27 +873,73 @@ static napi_value Respond(napi_env env, napi_callback_info info) {
   return Bool(env, true);
 }
 
-// startDrag(offerId, marker, text): drags virtual files (items asked later with { req, offer, list });
-// must be called from the UI thread while the mouse button is down. The end arrives as { offer, dragEnd, effect }.
+// startDrag(offerId, marker, text, items): drags virtual files, like webContents.startDrag does for real
+// files: DoDragDrop runs here, on the UI thread, and returns when the drag is over (JS waits meanwhile).
+// Returns { effect, own, shift, x, y }: effect != 0 = dropped elsewhere (Explorer); own = released on the
+// app itself at screen point x, y (physical pixels); effect 0 and !own = cancelled or button already up.
 static napi_value StartDrag(napi_env env, napi_callback_info info) {
-  size_t argc = 3;
-  napi_value argv[3] = {nullptr, nullptr, nullptr};
+  size_t argc = 4;
+  napi_value argv[4] = {nullptr, nullptr, nullptr, nullptr};
   p_napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
-  if (argc < 3) return Throw(env, "startDrag(id, marker, text)");
+  if (argc < 4) return Throw(env, "startDrag(id, marker, text, items)");
   if (!g_tsfn) return Throw(env, "setVirtualHandler first");
   Offer* o = new Offer();
   p_napi_get_value_uint32(env, argv[0], &o->id);
   o->drag = true;
-  o->lazy = true;
-  if (!GetWString(env, argv[1], &o->marker) || !GetWString(env, argv[2], &o->text)) {
+  if (!GetWString(env, argv[1], &o->marker) || !GetWString(env, argv[2], &o->text) || !ParseItems(env, argv[3], &o->items)) {
     delete o;
-    return Throw(env, "marker and text must be strings");
+    return Throw(env, "bad arguments");
   }
-  if (!EnsureSta() || !PostMessageW(g_staWnd, WM_WB_DRAG, GetCurrentThreadId(), reinterpret_cast<LPARAM>(o))) {
+  napi_value res, v;
+  p_napi_create_object(env, &res);
+  auto put = [&](const char* k, double x) {
+    p_napi_create_double(env, x, &v);
+    p_napi_set_named_property(env, res, k, v);
+  };
+  int vk = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
+  if (!(GetAsyncKeyState(vk) & 0x8000) || !EnsureSta()) {
+    delete o;  // button released while the files were being listed
+    put("effect", 0);
+    p_napi_set_named_property(env, res, "own", Bool(env, false));
+    return res;
+  }
+  HRESULT init = OleInitialize(nullptr);  // already done by Chromium on this thread: just a reference
+  DragMake* m = new DragMake();
+  m->offer = o;
+  m->ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if (!PostMessageW(g_staWnd, WM_WB_DRAG, 0, reinterpret_cast<LPARAM>(m))) {
+    CloseHandle(m->ready);
+    delete m;
     delete o;
+    if (SUCCEEDED(init)) OleUninitialize();
     return Throw(env, "cannot start the drag");
   }
-  return Bool(env, true);
+  if (WaitForSingleObject(m->ready, 10000) != WAIT_OBJECT_0) {
+    if (SUCCEEDED(init)) OleUninitialize();
+    return Throw(env, "the clipboard thread does not answer");  // m is left to the STA thread (leaked)
+  }
+  IDataObject* proxy = nullptr;
+  HRESULT hr = m->stream ? CoGetInterfaceAndReleaseStream(m->stream, IID_IDataObject, reinterpret_cast<void**>(&proxy)) : E_FAIL;
+  CloseHandle(m->ready);
+  delete m;
+  if (FAILED(hr) || !proxy) {
+    if (SUCCEEDED(init)) OleUninitialize();
+    return Throw(env, "cannot prepare the drag");
+  }
+  VDropSource* src = new VDropSource();
+  DWORD effect = DROPEFFECT_NONE;
+  g_uiDragActive = true;
+  hr = DoDragDrop(proxy, src, DROPEFFECT_COPY, &effect);
+  g_uiDragActive = false;
+  put("effect", hr == DRAGDROP_S_DROP ? effect : 0);
+  p_napi_set_named_property(env, res, "own", Bool(env, src->own));
+  p_napi_set_named_property(env, res, "shift", Bool(env, src->shift));
+  put("x", src->pt.x);
+  put("y", src->pt.y);
+  src->Release();
+  proxy->Release();
+  if (SUCCEEDED(init)) OleUninitialize();
+  return res;
 }
 
 // respondList(req, items | null): answers a list request of a drag offer (null = cannot list)

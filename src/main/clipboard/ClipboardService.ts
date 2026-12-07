@@ -19,7 +19,7 @@ import type { ClipboardStatus, FsRef, PasteOutcome } from '@shared/ipc'
 import { parseClipboardPath } from '@shared/clipboard'
 import type { Endpoint } from '../transfer/CopyEngine'
 import type { TransferQueue } from '../transfer/TransferQueue'
-import type { NativeClipboard, VirtualRequest } from './nativeClipboard'
+import type { DragResult, NativeClipboard, VirtualRequest } from './nativeClipboard'
 import { buildVirtualItems, PrefetchReader, type RemoteFile, type VirtualItem } from './virtualFiles'
 
 export interface ClipboardDeps {
@@ -33,8 +33,6 @@ export interface ClipboardDeps {
   stagingDir: string
   /** Opens a remote file for reading (virtual files for Explorer). */
   openRemote?(ref: FsRef, path: string): Promise<RemoteFile>
-  /** A drag of remote files out of the app ended (dropped somewhere or cancelled). */
-  onDragEnd?(dropped: boolean): void
 }
 
 interface InternalClip {
@@ -67,7 +65,6 @@ export class ClipboardService {
   constructor(private readonly deps: ClipboardDeps) {
     deps.native.virtual?.setHandler((r) => {
       if ('selftest' in r) this.selfTestWaiters.splice(0).forEach((w) => w(r.selftest))
-      else if ('dragEnd' in r) deps.onDragEnd?.(r.effect !== 0)
       else if ('list' in r) void this.onList(r.req, r.offer)
       else void this.onVirtual(r)
     })
@@ -92,12 +89,18 @@ export class ClipboardService {
     return !!this.deps.native.virtual?.startDrag && !!this.deps.openRemote
   }
 
-  /** Starts a Windows drag of remote files; must run while the mouse button is still down. */
-  startDrag(ref: FsRef, paths: string[]): boolean {
+  /**
+   * Drags remote files out of the app as virtual files. The files are listed first (the drag itself
+   * blocks this thread until the drop, so nothing can be listed during it); 'too-many' if they can't be
+   * offered (too many entries, names too long). Must start while the mouse button is still down.
+   */
+  async startDrag(ref: FsRef, paths: string[]): Promise<DragResult | 'too-many'> {
     const v = this.deps.native.virtual
-    if (ref.kind !== 'remote' || !paths.length || !v?.startDrag || !this.deps.openRemote) return false
-    const id = this.addOffer({ ref, items: [], paths })
-    return v.startDrag(id, randomUUID(), paths.join('\n'))
+    if (ref.kind !== 'remote' || !paths.length || !v?.startDrag || !this.deps.openRemote) return { effect: 0, own: false }
+    const items = await buildVirtualItems(this.deps.endpoint(ref).fs, paths)
+    if (!items) return 'too-many'
+    const id = this.addOffer({ ref, items, paths })
+    return v.startDrag(id, randomUUID(), paths.join('\n'), items.map(({ name, size, mtime, dir }) => ({ name, size, mtime, dir })))
   }
 
   private addOffer(o: { ref: FsRef; items: VirtualItem[]; paths: string[] }): number {

@@ -492,7 +492,11 @@ export interface EventChannels {
   'search:update': SearchUpdate
   'sync:watch': SyncWatch
   /** A drag of remote files out of the app ended. */
-  'drag:ended': { dropped: boolean }
+  /**
+   * A drag of remote files out of a panel ended. at: released over the app (client coordinates):
+   * the panel under that point takes ref/paths (Shift = move). error: the drag could not start.
+   */
+  'drag:ended': { dropped: boolean; at?: { x: number; y: number }; ref?: FsRef; paths?: string[]; shift?: boolean; error?: string }
   'monitor:update': { sessionId: SessionId; stats: MonitorStats } | { sessionId: SessionId; error: string }
 }
 

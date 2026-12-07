@@ -2,7 +2,7 @@ import { basename, extname, join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, safeStorage, shell, type IpcMainInvokeEvent, type NativeImage } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, safeStorage, screen, shell, type IpcMainInvokeEvent, type NativeImage } from 'electron'
 import type { EventChannels, FsRef, InvokeChannels, SendChannels } from '@shared/ipc'
 import { normalizeTheme, WINDOW_BACKGROUND } from '@shared/theme'
 import { sanitizeRestore, type RestoreState } from '@shared/restore'
@@ -107,7 +107,6 @@ const clip = new ClipboardService({
   endpoint: endpointFor,
   queue,
   stagingDir: join(paths.cache, 'clipboard'),
-  onDragEnd: (dropped) => emit('drag:ended', { dropped }),
   // virtual files for Explorer: each file Explorer copies gets its own pooled SFTP channel
   openRemote: async (ref, path) => {
     if (ref.kind !== 'remote') throw new Error('not a remote file')
@@ -441,9 +440,29 @@ listen('drag:start', (files) => {
 })
 
 // Remote files dragged out of a panel: virtual files, so Explorer copies them over SFTP when dropped.
-listen('drag:remote', (ref, paths) => {
+// The drag runs in the main process and blocks it until the drop (like webContents.startDrag does).
+let remoteDragging = false
+listen('drag:remote', async (ref, paths) => {
   if (ref?.kind !== 'remote' || !Array.isArray(paths) || !paths.every((p) => typeof p === 'string')) return
-  if (!clip.startDrag(ref, paths)) emit('drag:ended', { dropped: false })
+  if (remoteDragging) return
+  remoteDragging = true
+  try {
+    const r = await clip.startDrag(ref, paths)
+    if (r === 'too-many') {
+      emit('drag:ended', { dropped: false, ref, error: 'Troppi file da trascinare: usa Ctrl+C e incolla in Esplora file, o scarica nella cartella locale' })
+    } else if (r.own && r.x !== undefined && r.y !== undefined && mainWindow && !mainWindow.isDestroyed()) {
+      // released over the app: the panel under the cursor takes the files (point in client coordinates)
+      const dip = screen.screenToDipPoint({ x: r.x, y: r.y })
+      const b = mainWindow.getContentBounds()
+      const zoom = mainWindow.webContents.getZoomFactor() || 1
+      emit('drag:ended', { dropped: false, at: { x: (dip.x - b.x) / zoom, y: (dip.y - b.y) / zoom }, ref, paths, shift: !!r.shift })
+    } else emit('drag:ended', { dropped: r.effect !== 0 })
+  } catch (e) {
+    console.warn('remote drag:', e)
+    emit('drag:ended', { dropped: false, ref, error: `Trascinamento non riuscito: ${(e as Error).message}` })
+  } finally {
+    remoteDragging = false
+  }
 })
 
 function createWindow(): void {

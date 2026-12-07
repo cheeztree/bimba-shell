@@ -25,17 +25,16 @@ const ALL_COLUMNS: ColumnId[] = ['name', 'size', 'type', 'mtime', 'perms', 'owne
 const DRAG_MIME = 'application/x-sshwb'
 let internalDrag: { ref: FsRef; paths: string[] } | null = null
 /**
- * Remote files are dragged by Windows as virtual files, so they can also be dropped in Explorer.
- * Inside the app that drag shows up as plain text: while it lasts, internalDrag says what it carries.
+ * Remote files are dragged by Windows as virtual files, so they can also be dropped in Explorer. That drag
+ * runs in the main process: released over the app it is cancelled there and comes back as 'drag:ended'
+ * with the point, and the panel under it takes the files (see the effect in FilePanel).
  */
-let windowsDrag = false
 let canRemoteDrag = false
 void window.workbench.invoke('drag:canRemote').then(
   (v) => (canRemoteDrag = v),
   () => undefined
 )
 window.workbench.on('drag:ended', () => {
-  windowsDrag = false
   internalDrag = null
 })
 const sameRef = (a: FsRef, b: FsRef): boolean =>
@@ -532,13 +531,12 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
       window.workbench.send('drag:start', paths)
       return
     }
-    internalDrag = { ref: fsRef, paths }
     if (canRemoteDrag) {
       e.preventDefault()
-      windowsDrag = true
       window.workbench.send('drag:remote', fsRef, paths)
       return
     }
+    internalDrag = { ref: fsRef, paths }
     e.dataTransfer.effectAllowed = 'copyMove'
     e.dataTransfer.setData(DRAG_MIME, JSON.stringify(internalDrag))
     e.dataTransfer.setData('text/plain', paths.join('\n'))
@@ -547,12 +545,16 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
   /** Folder a drop at this point would land in, or null if this drag can't be dropped here. */
   const dropAt = (e: React.DragEvent): { dir: string; row: string | null } | null => {
     const types = e.dataTransfer.types
-    const internal = types.includes(DRAG_MIME) || (windowsDrag && !!internalDrag && !types.includes('Files'))
+    const internal = types.includes(DRAG_MIME)
     if (!internal && !types.includes('Files')) return null
+    return targetAt(e.target as Element, internal ? internalDrag : null)
+  }
+
+  /** Drop target under element `el` (a folder row, or the open folder); null where nothing can land. */
+  const targetAt = (el: Element, dragged: { ref: FsRef; paths: string[] } | null): { dir: string; row: string | null } | null => {
     const dir = listing?.path ?? path
     if (fsRef.kind === 'local' && dir === '') return null // drives list
-    const dragged = internal ? internalDrag : null
-    const rowEl = (e.target as Element).closest?.('.fp-row') as HTMLElement | null
+    const rowEl = el.closest?.('.fp-row') as HTMLElement | null
     const row = rowEl ? rows.find((x) => x.name === rowEl.dataset.name) : undefined
     if (row && isDirLike(row) && !(dragged && sameRef(dragged.ref, fsRef) && dragged.paths.includes(row.path))) {
       return { dir: row.path, row: row.name }
@@ -583,7 +585,7 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
     let source: FsRef
     let paths: string[]
     const raw = e.dataTransfer.getData(DRAG_MIME)
-    const d = raw ? (JSON.parse(raw) as { ref: FsRef; paths: string[] }) : windowsDrag ? internalDrag : null
+    const d = raw ? (JSON.parse(raw) as { ref: FsRef; paths: string[] }) : null
     if (d) {
       source = d.ref
       paths = d.paths
@@ -594,16 +596,37 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
         .filter(Boolean)
     }
     internalDrag = null
+    dropFiles(source, paths, t.dir, e.shiftKey)
+  }
+
+  const dropFiles = (source: FsRef, paths: string[], destDir: string, move: boolean): void => {
     if (!paths.length) return
     const srcSep = sepOf(source)
-    if (sameRef(source, fsRef) && paths.every((p) => parentPath(srcSep, p) === t.dir)) return // dropped where it already is
+    if (sameRef(source, fsRef) && paths.every((p) => parentPath(srcSep, p) === destDir)) return // dropped where it already is
     onActivate()
     setOpError(null)
-    void window.workbench.invoke('queue:add', { source, paths, target: fsRef, destDir: t.dir, move: e.shiftKey }).then(
-      () => flash(`${e.shiftKey ? 'Spostamento' : 'Copia'} aggiunto alla coda trasferimenti`),
+    void window.workbench.invoke('queue:add', { source, paths, target: fsRef, destDir, move }).then(
+      () => flash(`${move ? 'Spostamento' : 'Copia'} aggiunto alla coda trasferimenti`),
       (err) => setOpError(errMsg(err))
     )
   }
+
+  // A Windows drag of remote files released over the app (see drag:remote in the main process)
+  const remoteDrop = useRef<(ev: { at?: { x: number; y: number }; ref?: FsRef; paths?: string[]; shift?: boolean; error?: string }) => void>(undefined)
+  remoteDrop.current = (ev) => {
+    const list = scrollRef.current
+    if (!list) return
+    if (ev.error) {
+      if (ev.ref && sameRef(ev.ref, fsRef) && rootRef.current?.classList.contains('active')) setOpError(ev.error)
+      return
+    }
+    if (!ev.at || !ev.ref || !ev.paths) return
+    const el = document.elementFromPoint(ev.at.x, ev.at.y)
+    if (!el || !list.contains(el)) return
+    const t = targetAt(el, { ref: ev.ref, paths: ev.paths })
+    if (t) dropFiles(ev.ref, ev.paths, t.dir, !!ev.shift)
+  }
+  useEffect(() => window.workbench.on('drag:ended', (ev) => remoteDrop.current?.(ev)), [])
 
   const rowMenu = (e: React.MouseEvent): void => {
     e.preventDefault()
