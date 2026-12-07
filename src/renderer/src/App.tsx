@@ -530,7 +530,7 @@ export function App(): React.JSX.Element {
         {tabs.map((t) => (
           <div
             key={t.key}
-            className={`tab ${t.key === active ? "active" : ""} ${t.status.state}`}
+            className={`tab ${t.key === active ? "active" : ""} st-${t.status.state}`}
             onClick={() => setActive(t.key)}
             onAuxClick={(e) => e.button === 1 && closeTab(t.key)}
             title={
@@ -691,7 +691,7 @@ export function App(): React.JSX.Element {
                       onPlaces={(p) => onPlaces(t.key, p)}
                     />
                   ) : (
-                    <div className="connecting">
+                    <div className="connecting-screen">
                       {t.status.state === "error" ? (
                         <>
                           <h3>Connessione a {t.title} non riuscita</h3>
@@ -715,7 +715,10 @@ export function App(): React.JSX.Element {
                           </div>
                         </>
                       ) : (
-                        <p className="dim">Connessione a {t.title}…</p>
+                        <>
+                          <span className="spinner spinner-lg" aria-hidden />
+                          <p className="dim" role="status">Connessione a {t.title}…</p>
+                        </>
                       )}
                     </div>
                   )}

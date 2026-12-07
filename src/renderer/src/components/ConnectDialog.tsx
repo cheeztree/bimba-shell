@@ -120,7 +120,13 @@ export function ConnectDialog({ busy, error, onConnect, onCancel }: Props): Reac
             </button>
           )}
           <button type="submit" className="primary" disabled={busy || !host.trim()}>
-            {busy ? 'Connessione…' : 'Connetti'}
+            {busy ? (
+              <>
+                <span className="spinner spinner-sm spinner-on-accent" aria-hidden /> Connessione…
+              </>
+            ) : (
+              'Connetti'
+            )}
           </button>
         </div>
       </form>

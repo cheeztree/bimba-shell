@@ -782,7 +782,12 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
         onDragLeave={onListDragLeave}
         onDrop={onListDrop}
       >
-        {!listing && loading && <div className="fp-empty">Caricamento…</div>}
+        {!listing && loading && (
+          <div className="fp-empty fp-loading" role="status">
+            <span className="spinner" aria-hidden />
+            Caricamento…
+          </div>
+        )}
         {!listing && error && <div className="fp-empty error-text">{error}</div>}
         {listing && rows.length === 0 && <div className="fp-empty">Cartella vuota</div>}
         <div ref={innerRef} style={{ height: Math.max(virtualizer.getTotalSize(), 1), minHeight: '100%', position: 'relative' }}>

@@ -90,7 +90,10 @@ export function MonitorBar({ sessionId, active }: { sessionId: SessionId; active
     <div className="monitor-bar" role="status" aria-label="Monitoraggio del server">
       <div className="mon-items" ref={scrollRef}>
         {!stats ? (
-          <span className="mon-item dim">Lettura dati del server…</span>
+          <span className="mon-item dim">
+            <span className="spinner spinner-sm" aria-hidden />
+            Lettura dati del server…
+          </span>
         ) : (
           <>
             <span className="mon-item" title="Nome del server">

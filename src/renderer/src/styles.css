@@ -133,7 +133,7 @@ body,
   flex: none;
 }
 .tab.closed .dot,
-.tab.error .dot {
+.tab.st-error .dot {
   background: var(--danger);
 }
 .tab-close,
@@ -1080,7 +1080,7 @@ button.star-on {
 }
 
 /* tab of a saved session while it connects / after an error */
-.connecting {
+.connecting-screen {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1089,11 +1089,11 @@ button.star-on {
   height: 100%;
   padding: 24px;
 }
-.connecting h3 {
+.connecting-screen h3 {
   margin: 0;
   font-weight: 600;
 }
-.connecting .error {
+.connecting-screen .error {
   max-width: 560px;
 }
 .empty-box {
@@ -1420,3 +1420,20 @@ body.dock-dragging, body.dock-dragging * { cursor: grabbing !important; }
 .tc-row.st-error .tc-status { color: var(--danger-fg); }
 .tc-row.st-paused .tc-bar > span { background: var(--fg-dim); }
 .tc-more { display: block; width: 100%; background: none; border: 0; color: var(--fg-dim); padding: 4px 12px; text-align: left; cursor: pointer; font: inherit; font-size: 12px; }
+
+/* loading indicator */
+.spinner { display: inline-block; flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: spin .8s linear infinite; vertical-align: middle; }
+.spinner-sm { width: 11px; height: 11px; border-width: 1.5px; }
+.spinner-lg { width: 34px; height: 34px; border-width: 3px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.fp-loading { display: flex; align-items: center; gap: 10px; }
+/* tab still connecting: amber pulsing dot */
+.tab.st-connecting .dot { background: var(--warn); animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+/* refreshing a folder already shown: the ⟳ in the panel header turns */
+.fp-sync { display: inline-block; animation: spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .spinner, .fp-sync { animation-duration: 2.4s; }
+  .tab.st-connecting .dot { animation: none; }
+}
+.spinner-on-accent { border-color: rgba(255, 255, 255, .3); border-top-color: #fff; margin-right: 4px; }
