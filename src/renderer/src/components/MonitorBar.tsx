@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { SessionId } from '@shared/ipc'
 import { formatBytes, formatRate, formatUptime, type MonitorStats } from '@shared/monitor'
 import { updateLayout } from '../state/settings'
+import { useEcho } from '../state/echo'
 
 const HISTORY = 40
 const level = (pct: number): string => (pct >= 90 ? 'crit' : pct >= 50 ? 'warn' : '')
@@ -32,7 +33,8 @@ const ICONS = {
   down: 'M8 3v10M4 9l4 4 4-4',
   clock: 'M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11zM8 5v3l2 1.5',
   user: 'M8 8a2.5 2.5 0 1 0 0-5a2.5 2.5 0 1 0 0 5zM3 14c0-2.8 2.2-4.5 5-4.5s5 1.7 5 4.5',
-  disk: 'M2.5 4h11v8h-11zM2.5 9h11M11 10.5h.5'
+  disk: 'M2.5 4h11v8h-11zM2.5 9h11M11 10.5h.5',
+  keys: 'M1.5 4.5h13v7h-13zM4 7h1M7.5 7h1M11 7h1M5 9.5h6'
 }
 
 export function MonitorBar({ sessionId, active }: { sessionId: SessionId; active: boolean }): React.JSX.Element | null {
@@ -41,6 +43,7 @@ export function MonitorBar({ sessionId, active }: { sessionId: SessionId; active
   const [cpuHist, setCpuHist] = useState<number[]>([])
   const scrollRef = useRef<HTMLDivElement>(null)
   const [overflow, setOverflow] = useState(false)
+  const echo = useEcho(sessionId)
 
   useEffect(
     () =>
@@ -94,6 +97,15 @@ export function MonitorBar({ sessionId, active }: { sessionId: SessionId; active
               <Icon d={ICONS.host} />
               {stats.host || '?'}
             </span>
+            {echo !== null && (
+              <span
+                className={`mon-item ${echo >= 250 ? 'crit' : echo >= 100 ? 'warn' : ''}`}
+                title="Eco dei tasti: tempo tra un tasto premuto e la sua comparsa nel terminale (mediana degli ultimi 20 tasti). Comprende il viaggio fino al server e ritorno: se è alto, la lentezza viene dalla rete o dal server."
+              >
+                <Icon d={ICONS.keys} />
+                {echo} ms
+              </span>
+            )}
             <span className={`mon-item ${level(stats.cpu ?? 0)}`} title="Uso CPU">
               <Icon d={ICONS.cpu} />
               {stats.cpu === null ? '…' : `${Math.round(stats.cpu)}%`}

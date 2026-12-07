@@ -7,6 +7,7 @@ import type { SessionId } from '@shared/ipc'
 import { shortcutOf } from '@shared/macros'
 import { macroForShortcut, playMacro, recordInput, registerTerminal } from '../state/macros'
 import { sendInput } from '../state/multiexec'
+import { forgetEcho, keySent, outputArrived } from '../state/echo'
 import { useSettings } from '../state/settings'
 import { normalizeTheme, TERMINAL_THEME } from '@shared/theme'
 
@@ -99,7 +100,9 @@ export function TerminalView({ sessionId, active, closed, onCwd, startInput }: P
 
     // Subscribe BEFORE opening the shell so the first bytes (banner, prompt) are not lost.
     const offData = window.workbench.on('term:data', (p) => {
-      if (p.sessionId === sessionId) term.write(p.data)
+      if (p.sessionId !== sessionId) return
+      outputArrived(sessionId)
+      term.write(p.data)
     })
     const offExit = window.workbench.on('term:exit', (p) => {
       if (p.sessionId === sessionId) term.write(`\r\n\x1b[90m[sessione terminata${p.code != null ? `, codice ${p.code}` : ''}]\x1b[0m\r\n`)
@@ -185,6 +188,8 @@ export function TerminalView({ sessionId, active, closed, onCwd, startInput }: P
     hostRef.current!.addEventListener('mousedown', onMiddleDown)
 
     const dataSub = term.onData((d) => {
+      // a single typed character (not a paste) waits for its echo: see the monitor bar
+      if (d.length === 1 && d >= ' ') keySent(sessionId)
       sendInput(sessionId, d, term.modes.applicationCursorKeysMode)
       recordInput(sessionId, d)
     })
@@ -219,6 +224,7 @@ export function TerminalView({ sessionId, active, closed, onCwd, startInput }: P
       unregister()
       resizeSub.dispose()
       term.dispose()
+      forgetEcho(sessionId)
     }
   }, [sessionId])
 

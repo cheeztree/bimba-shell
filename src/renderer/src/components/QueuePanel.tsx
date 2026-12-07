@@ -5,6 +5,7 @@ import { reloadQueue, startQueueSync, useQueue } from '../state/queue'
 import { updateLayout, updateSettings, useSettings } from '../state/settings'
 import { Splitter } from './Splitter'
 import { DragGrip } from './edgeDrag'
+import { TransferCard } from './TransferCard'
 
 const ARROW: Record<QueueItem['direction'], string> = { up: '↑', down: '↓', remote: '⇄', local: '→' }
 const ARROW_TITLE: Record<QueueItem['direction'], string> = { up: 'Upload', down: 'Download', remote: 'Da server a server', local: 'Su questo PC' }
@@ -62,6 +63,7 @@ export function QueuePanel({
     <>
       {queueOpen && side === 'bottom' && splitter}
       <div ref={boxRef} className={`queue queue-${side} ${queueOpen ? 'open' : ''}`} style={queueOpen ? { height: queueHeight } : undefined}>
+        {!queueOpen && <TransferCard items={items} side={side} onOpen={() => updateLayout({ queueOpen: true })} />}
         <div className="queue-head" onPointerDown={onDragStart}>
           <DragGrip title="Trascina per spostare la coda in alto o in basso" />
           <button className="queue-toggle" onClick={() => updateLayout({ queueOpen: !queueOpen })} aria-expanded={queueOpen} title={queueOpen ? 'Comprimi coda' : 'Espandi coda'}>
