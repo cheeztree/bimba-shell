@@ -2,7 +2,16 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 export type MenuItem =
   | { separator: true }
-  | { separator?: false; label: string; shortcut?: string; disabled?: boolean; checked?: boolean; onClick: () => void }
+  | {
+      separator?: false
+      label: string
+      shortcut?: string
+      disabled?: boolean
+      checked?: boolean
+      /** Leave the menu open after the click (on/off items picked several at a time). */
+      keepOpen?: boolean
+      onClick: () => void
+    }
 
 interface Props {
   x: number
@@ -59,7 +68,7 @@ export function ContextMenu({ x, y, items, onClose }: Props): React.JSX.Element 
             className="menu-item"
             disabled={it.disabled}
             onClick={() => {
-              onClose()
+              if (!it.keepOpen) onClose()
               it.onClick()
             }}
           >

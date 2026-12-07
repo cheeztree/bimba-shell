@@ -129,7 +129,7 @@ export function SessionView({ sessionId, hostId, active, closed, viewMode, resum
           active={false}
           onActivate={() => {}}
           bookmarkScope={hostId}
-          compact={dock !== 'bottom'}
+          columnsKey="dockColumns"
           followPath={follow ? cwd : null}
           headerExtra={
             <>

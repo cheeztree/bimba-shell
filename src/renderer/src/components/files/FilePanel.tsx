@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import type { ColumnId, FileEntry, FsRef } from '@shared/ipc'
+import { DEFAULT_SETTINGS, type ColumnId, type FileEntry, type FsRef } from '@shared/ipc'
 import { invalidate, useDirectory } from '../../state/dirCache'
 import { updateLayout, updateSettings, useSettings } from '../../state/settings'
 import { crumbs, joinPath, parentPath, sepOf, validName } from '../../lib/paths'
@@ -17,9 +17,12 @@ const COLUMNS: Record<ColumnId, { label: string; width: string; align?: 'right' 
   type: { label: 'Tipo', width: '110px' },
   mtime: { label: 'Modificato', width: '128px' },
   perms: { label: 'Permessi', width: '96px' },
-  owner: { label: 'Proprietario', width: '110px' }
+  owner: { label: 'Utente', width: '96px' },
+  group: { label: 'Gruppo', width: '96px' }
 }
-const ALL_COLUMNS: ColumnId[] = ['name', 'size', 'type', 'mtime', 'perms', 'owner']
+const ALL_COLUMNS: ColumnId[] = ['name', 'size', 'type', 'mtime', 'perms', 'owner', 'group']
+/** A column header being dragged to a new place. */
+const COL_MIME = 'application/x-sshwb-col'
 
 /** Remote files dragged between panels (local files go through Windows: see onRowDragStart). */
 const DRAG_MIME = 'application/x-sshwb'
@@ -55,6 +58,8 @@ function compare(col: ColumnId, a: FileEntry, b: FileEntry): number {
       return (a.mode ?? 0) - (b.mode ?? 0)
     case 'owner':
       return collator.compare(a.owner ?? '', b.owner ?? '')
+    case 'group':
+      return collator.compare(a.group ?? '', b.group ?? '')
     default:
       return collator.compare(a.name, b.name)
   }
@@ -70,8 +75,8 @@ export interface FilePanelProps {
   onActivate: () => void
   /** Bookmark scope: 'local' or "user@host:port". */
   bookmarkScope: string
-  /** Narrow panel (SFTP sidebar): fewer columns. */
-  compact?: boolean
+  /** Which saved column set this panel shows and changes: the Files view's or the SFTP sidebar's. */
+  columnsKey?: 'columns' | 'dockColumns'
   /** Navigate here when it changes (terminal "follow" mode). */
   followPath?: string | null
   headerExtra?: React.ReactNode
@@ -95,11 +100,16 @@ type Dialog =
   | null
 
 export function FilePanel(props: FilePanelProps): React.JSX.Element {
-  const { fsRef, active, onActivate, compact, followPath, bookmarkScope } = props
+  const { fsRef, active, onActivate, followPath, bookmarkScope } = props
+  const columnsKey = props.columnsKey ?? 'columns'
   const sep = sepOf(fsRef)
   const settings = useSettings()
   const { showHidden } = settings.layout
-  const columns = compact ? (['name', 'size', 'mtime'] as ColumnId[]) : settings.layout.columns
+  const columns = settings.layout[columnsKey]
+  const setColumns = (cols: ColumnId[]): void => updateLayout({ [columnsKey]: cols })
+  /** Column chooser open at this point (drawn from the current columns, so it stays right while open). */
+  const [colMenu, setColMenu] = useState<{ x: number; y: number } | null>(null)
+  const [dragCol, setDragCol] = useState<ColumnId | null>(null)
 
   const [path, setPath] = useState(props.initialPath)
   const [back, setBack] = useState<string[]>([])
@@ -671,16 +681,43 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
 
   const headerMenu = (e: React.MouseEvent): void => {
     e.preventDefault()
-    if (compact) return
-    const items: MenuItem[] = ALL_COLUMNS.filter((c) => c !== 'name').map((c) => ({
-      label: COLUMNS[c].label,
-      checked: columns.includes(c),
-      onClick: () =>
-        updateLayout({
-          columns: columns.includes(c) ? columns.filter((x) => x !== c) : ALL_COLUMNS.filter((x) => x === c || columns.includes(x))
-        })
-    }))
-    setMenu({ x: e.clientX, y: e.clientY, items })
+    setColMenu({ x: e.clientX, y: e.clientY })
+  }
+  const defaultColumns = DEFAULT_SETTINGS.layout[columnsKey]
+  const columnItems = (): MenuItem[] => [
+    ...ALL_COLUMNS.filter((c) => c !== 'name').map(
+      (c): MenuItem => ({
+        label: COLUMNS[c].label,
+        checked: columns.includes(c),
+        keepOpen: true,
+        // a column turned on goes back to its usual place among the ones shown
+        onClick: () =>
+          setColumns(
+            columns.includes(c)
+              ? columns.filter((x) => x !== c)
+              : (() => {
+                  const after = ALL_COLUMNS.slice(0, ALL_COLUMNS.indexOf(c)).filter((x) => columns.includes(x)).pop()
+                  const i = after ? columns.indexOf(after) + 1 : columns.length
+                  return [...columns.slice(0, i), c, ...columns.slice(i)]
+                })()
+          )
+      })
+    ),
+    { separator: true },
+    {
+      label: 'Colonne predefinite',
+      disabled: columns.join() === defaultColumns.join(),
+      onClick: () => setColumns(defaultColumns)
+    }
+  ]
+  /** Header dropped on another header: the dragged column takes its place. */
+  const dropColumn = (target: ColumnId): void => {
+    if (!dragCol || dragCol === target) return
+    const rest = columns.filter((c) => c !== dragCol)
+    const from = columns.indexOf(dragCol)
+    const to = columns.indexOf(target)
+    const i = rest.indexOf(target) + (from < to ? 1 : 0)
+    setColumns([...rest.slice(0, i), dragCol, ...rest.slice(i)])
   }
 
   const grid = columns.map((c) => COLUMNS[c].width).join(' ')
@@ -696,6 +733,20 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
         {props.subtitle && <span className="fp-sub">{props.subtitle}</span>}
         <span className="spacer" />
         {loading && listing && <span className="fp-sync" title="Aggiornamento in corso">⟳</span>}
+        <button
+          className="icon"
+          aria-label="Colonne"
+          title="Scegli le colonne (si spostano anche trascinandone il titolo)"
+          onClick={(e) => {
+            const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+            setColMenu({ x: r.right - 200, y: r.bottom + 2 })
+          }}
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M9 4v16M15 4v16" />
+          </svg>
+        </button>
         {props.headerExtra}
       </div>
       <div className="fp-nav">
@@ -764,7 +815,25 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
         {columns.map((c) => (
           <button
             key={c}
-            className={`fp-col ${COLUMNS[c].align === 'right' ? 'right' : ''}`}
+            className={`fp-col ${COLUMNS[c].align === 'right' ? 'right' : ''} ${dragCol === c ? 'dragging' : ''}`}
+            title="Clic per ordinare · trascina per spostare · clic destro per scegliere le colonne"
+            draggable
+            onDragStart={(e) => {
+              e.dataTransfer.setData(COL_MIME, c)
+              e.dataTransfer.effectAllowed = 'move'
+              setDragCol(c)
+            }}
+            onDragEnd={() => setDragCol(null)}
+            onDragOver={(e) => {
+              if (!dragCol) return
+              e.preventDefault()
+              e.dataTransfer.dropEffect = 'move'
+            }}
+            onDrop={(e) => {
+              e.preventDefault()
+              dropColumn(c)
+              setDragCol(null)
+            }}
             onClick={() => setSort((s) => ({ col: c, dir: s.col === c ? ((-s.dir) as SortDir) : 1 }))}
           >
             {COLUMNS[c].label}
@@ -851,6 +920,7 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
       </div>
 
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+      {colMenu && <ContextMenu {...colMenu} items={columnItems()} onClose={() => setColMenu(null)} />}
       {dialog?.kind === 'delete' && (
         <ConfirmDialog
           danger
@@ -976,7 +1046,9 @@ function Cell({ col, entry, renaming, onRename }: { col: ColumnId; entry: FileEn
     case 'perms':
       return <span className="dim mono">{permString(entry)}</span>
     case 'owner':
-      return <span className="dim">{entry.owner ? `${entry.owner}:${entry.group}` : ''}</span>
+      return <span className="dim">{entry.owner ?? ''}</span>
+    case 'group':
+      return <span className="dim">{entry.group ?? ''}</span>
   }
 }
 

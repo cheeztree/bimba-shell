@@ -140,8 +140,10 @@ export interface LayoutSettings {
   /** Commander: share of the left panel (0..1). */
   commanderSplit: number
   showHidden: boolean
-  /** Columns shown in file panels, in order. */
+  /** Columns shown in the Files view panels, in order. */
   columns: ColumnId[]
+  /** Columns of the SFTP panel next to the terminal, in order. */
+  dockColumns: ColumnId[]
   /** Saved-sessions sidebar. */
   sidebarVisible: boolean
   sidebarWidth: number
@@ -162,7 +164,7 @@ export interface LayoutSettings {
   queueSide: 'bottom' | 'top'
 }
 
-export type ColumnId = 'name' | 'size' | 'type' | 'mtime' | 'perms' | 'owner'
+export type ColumnId = 'name' | 'size' | 'type' | 'mtime' | 'perms' | 'owner' | 'group'
 
 export interface Bookmark {
   label: string
@@ -212,6 +214,7 @@ export const DEFAULT_SETTINGS: Settings = {
     commanderSplit: 0.5,
     showHidden: false,
     columns: ['name', 'size', 'mtime', 'perms'],
+    dockColumns: ['name', 'size', 'mtime'],
     sidebarVisible: true,
     sidebarWidth: 250,
     sidebarSide: 'left',

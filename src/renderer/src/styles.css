@@ -1437,3 +1437,6 @@ body.dock-dragging, body.dock-dragging * { cursor: grabbing !important; }
   .tab.st-connecting .dot { animation: none; }
 }
 .spinner-on-accent { border-color: rgba(255, 255, 255, .3); border-top-color: #fff; margin-right: 4px; }
+
+/* file panel column headers: dragged to a new place */
+.fp-col.dragging { opacity: 0.4; }
