@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
+import { WebglAddon } from '@xterm/addon-webgl'
 import type { SessionId } from '@shared/ipc'
 import { shortcutOf } from '@shared/macros'
 import { macroForShortcut, playMacro, recordInput, registerTerminal } from '../state/macros'
@@ -17,6 +18,21 @@ interface Props {
   onCwd?: (path: string) => void
   /** Typed into the shell once it is open (previous session: back to the same folder). */
   startInput?: string
+}
+
+/**
+ * Draws the terminal with WebGL (GPU): the default DOM renderer rebuilds HTML rows at every update and
+ * makes fast output and typing feel laggy. If WebGL isn't available or the GPU context is lost, xterm
+ * falls back to the DOM renderer by itself once the addon is disposed.
+ */
+function enableGpuRenderer(term: Terminal): void {
+  try {
+    const gl = new WebglAddon()
+    gl.onContextLoss(() => gl.dispose())
+    term.loadAddon(gl)
+  } catch (e) {
+    console.warn('WebGL renderer not available, using the DOM renderer:', e)
+  }
 }
 
 export function TerminalView({ sessionId, active, closed, onCwd, startInput }: Props): React.JSX.Element {
@@ -57,6 +73,7 @@ export function TerminalView({ sessionId, active, closed, onCwd, startInput }: P
       if (!opened) {
         term.open(hostRef.current)
         opened = true
+        enableGpuRenderer(term)
       }
       fit.fit()
     }

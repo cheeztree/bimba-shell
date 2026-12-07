@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+﻿import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { promises as fs } from 'node:fs'
 import net from 'node:net'
@@ -118,6 +118,9 @@ export class SshConnection extends EventEmitter<{ close: [reason?: string] }> {
     await new Promise<void>((resolve, reject) => {
       const onReady = (): void => {
         client.removeListener('error', onError)
+        // ssh2 leaves Nagle's algorithm on: each keystroke would wait for the previous packet's ACK
+        // (tens of ms, more with delayed ACKs). Interactive shells need every byte sent at once.
+        client.setNoDelay(true)
         resolve()
       }
       const onError = (err: Error): void => {
