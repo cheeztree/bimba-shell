@@ -158,6 +158,17 @@ describe('EditorService', () => {
     expect(asked).toBe(0)
   })
 
+  it('opening the same file again fetches it even when its size and date look unchanged', async () => {
+    writeFileSync(remote('/home/tester/lag.log'), 'AAAA\n')
+    utimesSync(remote('/home/tester/lag.log'), T_OLD, T_OLD)
+    const a = await svc.open('s1', '/home/tester/lag.log')
+    writeFileSync(remote('/home/tester/lag.log'), 'BBBB\n') // same size...
+    utimesSync(remote('/home/tester/lag.log'), T_OLD, T_OLD) // ...and same date as before
+    const b = await svc.open('s1', '/home/tester/lag.log')
+    expect(readFileSync(b.localPath, 'utf8')).toBe('BBBB\n')
+    expect(launched).toEqual([a.localPath, b.localPath])
+  })
+
   it('opening the same file again keeps local changes not uploaded yet', async () => {
     writeFileSync(remote('/home/tester/again.txt'), 'x')
     utimesSync(remote('/home/tester/again.txt'), T_OLD, T_OLD)

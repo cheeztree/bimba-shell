@@ -65,18 +65,35 @@ export class EditorService {
     const existing = [...this.entries.values()].find(
       (e) => e.file.sessionId === sessionId && e.file.remotePath === remotePath && e.file.state !== 'closed'
     )
-    if (existing) {
-      // Same file again: bring the editor back on the local copy (it may hold changes not uploaded yet)...
-      if (!(await this.outdated(existing).catch(() => false))) {
+    // Same file again with changes not uploaded yet: back to that copy, nothing is fetched over it.
+    if (existing && !(await this.untouched(existing))) {
+      await this.deps.launch(existing.file.localPath)
+      return { ...existing.file }
+    }
+    // Otherwise always the server's file as it is right now (a log keeps growing, and the size and date
+    // the server reports can lag behind its content, so they can't tell whether it changed).
+    const fresh = await this.download(sessionId, remotePath)
+    try {
+      if (existing && this.entries.has(existing.file.id) && existing.hash === fresh.hash) {
+        // nothing new: the copy the editor already shows
+        existing.remote = fresh.remote
+        await this.drop(fresh)
         await this.deps.launch(existing.file.localPath)
         return { ...existing.file }
       }
-      // ...unless the server's file changed meanwhile (a growing log) and the copy has nothing of ours:
-      // then a fresh copy in a new place. Rewriting the old one is not enough: an editor that already
-      // shows it (Notepad++) just switches back to the old text, and Notepad never reloads.
-      this.retire(existing)
+      // Changed: the new copy lives in a new folder. Rewriting the old one is not enough: an editor that
+      // already shows it (Notepad++) just switches back to the old text, and Notepad never reloads.
+      if (existing) this.retire(existing)
+      await this.deps.launch(fresh.file.localPath)
+    } catch (err) {
+      await this.drop(fresh)
+      throw err
     }
+    return { ...fresh.file }
+  }
 
+  /** Download the server's file to a new local copy, followed from now on (the editor is not started). */
+  private async download(sessionId: SessionId, remotePath: string): Promise<Entry> {
     const fs = this.deps.remoteFs(sessionId)
     const info = await fs.stat(remotePath)
     if (info.type === 'dir' || info.targetType === 'dir') throw new Error(`"${info.name}" è una cartella`)
@@ -114,15 +131,17 @@ export class EditorService {
       entry.file.state = 'watching'
       this.watch(entry)
       this.update(entry)
-      await this.deps.launch(localPath)
     } catch (err) {
-      this.dispose(entry)
-      this.entries.delete(id)
-      this.deps.emitRemoved(id)
-      await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+      await this.drop(entry)
       throw err
     }
-    return { ...file }
+    return entry
+  }
+
+  /** Forget a copy and delete it. */
+  private async drop(entry: Entry): Promise<void> {
+    this.retire(entry)
+    await rm(join(this.deps.cacheDir, entry.file.id), { recursive: true, force: true }).catch(() => undefined)
   }
 
   async action(id: string, action: 'upload' | 'reopen' | 'stop' | 'reveal', reveal?: (path: string) => void): Promise<void> {
@@ -192,14 +211,12 @@ export class EditorService {
     }, this.pollMs)
   }
 
-  /** The server's file changed since our last download/upload, and the local copy has no changes of its own. */
-  private async outdated(entry: Entry): Promise<boolean> {
+  /** The local copy has no changes of its own (or is gone): a fresh download loses nothing. */
+  private async untouched(entry: Entry): Promise<boolean> {
     const file = entry.file
     if (file.state !== 'watching' || file.pending || entry.busy) return false
-    const now = await this.deps.remoteFs(file.sessionId).stat(file.remotePath)
-    if (now.mtime === entry.remote.mtime && now.size === entry.remote.size) return false
     const local = await readFile(file.localPath).catch(() => null)
-    return !!local && sha256(local) === entry.hash // saved but not checked yet: the upload comes first
+    return !local || sha256(local) === entry.hash // saved but not checked yet: the upload comes first
   }
 
   /** Stop following a copy that a fresh one replaces. It stays on disk for the editor that shows it. */
