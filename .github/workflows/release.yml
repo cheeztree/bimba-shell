@@ -1,0 +1,55 @@
+# Builds the portable exe on GitHub's Windows machines and publishes it as a GitHub Release.
+# Start it by pushing a version tag:  git tag v0.2.0 && git push origin v0.2.0
+# (or by hand from the Actions tab, giving the version).
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish (e.g. 0.2.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Version from the tag
+        id: ver
+        shell: bash
+        run: |
+          v="${{ github.event.inputs.version }}"
+          [ -z "$v" ] && v="${GITHUB_REF_NAME#v}"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          npm version "$v" --no-git-tag-version --allow-same-version
+
+      - run: npm ci
+
+      - name: Typecheck and tests
+        run: |
+          npm run typecheck
+          npm test
+
+      # builds the clipboard addon (MSVC is preinstalled on windows-latest), the app and the portable exe
+      - name: Build portable exe
+        run: npm run dist -- --publish never
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: BimbaShell ${{ steps.ver.outputs.version }}
+          generate_release_notes: true
+          files: release/BimbaShell-${{ steps.ver.outputs.version }}-portable.exe

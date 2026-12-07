@@ -5,234 +5,326 @@
 <h1 align="center">BimbaShell</h1>
 
 <p align="center">
-  <b>Terminale SSH a schede e file manager SFTP in un'unica app portable per Windows.</b><br>
-  Il meglio di MobaXterm e WinSCP, senza installazione: un solo <code>.exe</code> da portare anche su chiavetta.
+  <b>Tabbed SSH terminal and SFTP file manager in one portable Windows app.</b><br>
+  The best of MobaXterm and WinSCP with nothing to install: a single <code>.exe</code> you can even carry on a USB stick.
 </p>
 
 <p align="center">
+  <a href="https://github.com/cheeztree/bimba-shell/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/cheeztree/bimba-shell?label=download&color=7c3aed"></a>
   <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white">
-  <img alt="Portable" src="https://img.shields.io/badge/portable-nessuna%20installazione-7c3aed">
+  <img alt="Portable" src="https://img.shields.io/badge/portable-no%20install-7c3aed">
   <img alt="Electron" src="https://img.shields.io/badge/Electron-React%20%2B%20TypeScript-47848F?logo=electron&logoColor=white">
-  <a href="LICENSE"><img alt="Licenza GPL-3.0" src="https://img.shields.io/badge/licenza-GPL--3.0-blue"></a>
-  <img alt="SSH" src="https://img.shields.io/badge/SSH%20%C2%B7%20SFTP%20%C2%B7%20Tunnel%20%C2%B7%20X11-2ea44f">
+  <a href="LICENSE"><img alt="License GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a>
+  <img alt="SSH" src="https://img.shields.io/badge/SSH%20%C2%B7%20SFTP%20%C2%B7%20Tunnels%20%C2%B7%20X11-2ea44f">
 </p>
 
 <p align="center">
-  <img src="docs/images/terminale.png" alt="Terminale con pannello SFTP che segue la cartella e barra di monitoraggio" width="880">
+  <img src="docs/images/terminale.png" alt="Terminal with an SFTP panel that follows the current folder, and the server monitoring bar" width="880">
 </p>
 
-## ✨ Cosa sa fare
+> The user interface is in Italian for now. Labels quoted below are shown as they appear in the app, with a translation.
+
+## ✨ Features
 
 | | |
 | --- | --- |
-| 🖥️ **Terminale a schede** | xterm con rendering GPU, copia selezionando e incolla col tasto destro (come PuTTY), ricerca, MultiExec per scrivere in tutti i terminali insieme |
-| 📁 **File manager SFTP** | Modalità Explorer o Commander a due pannelli, F5/F6 copia/sposta, ricerca ricorsiva, editor esterno con caricamento automatico a ogni salvataggio |
-| 🔁 **Integrato con Esplora file** | Ctrl+C / Ctrl+V e drag & drop nei due sensi: i file remoti si incollano in Esplora e arrivano via SFTP mentre Windows li copia |
-| 🚚 **Coda trasferimenti** | Trasferimenti paralleli su connessioni dedicate, pausa e ripresa dal punto esatto, nuovi tentativi automatici, cartelle scaricate compresse al volo (tar.gz) |
-| 📂 **Pannello che segue il terminale** | Fai `cd` nella shell e il pannello SFTP ti segue (OSC 7) |
-| 📊 **Barra di monitoraggio** | CPU, memoria, rete, uptime, utenti e dischi del server, come in MobaXterm |
-| 🔐 **Sessioni e master password** | Cartelle di sessioni, password cifrate (scrypt + AES-256-GCM), import da `~/.ssh/config` e PuTTY, esportazione e importazione verso un altro PC |
-| 🛡️ **Sicuro di serie** | Verifica delle chiavi host (TOFU) con blocco se cambiano, interfaccia isolata (sandbox, contextIsolation), nessun segreto in chiaro su disco |
-| 🌐 **Tunnel SSH** | Locali (-L), remoti (-R) e SOCKS dinamici, con riconnessione automatica |
-| 🧩 **E ancora** | Macro registrabili, inoltro X11, tmux per non perdere la sessione, sincronizzazione cartelle, ripresa della sessione precedente, tema chiaro/scuro, layout trascinabile |
+| 🖥️ **Tabbed terminal** | GPU-rendered xterm, copy on select and paste with right click (like PuTTY), search, MultiExec to type into every terminal at once |
+| 📁 **SFTP file manager** | Explorer or two-pane Commander mode, F5/F6 copy/move, recursive search, external editor with automatic upload on every save |
+| 🔁 **Windows Explorer integration** | Ctrl+C / Ctrl+V and drag & drop both ways: remote files paste straight into Explorer and stream over SFTP while Windows copies them |
+| 🚚 **Transfer queue** | Parallel transfers on dedicated connections, pause and resume from the exact byte, automatic retries, folders downloaded compressed on the fly (tar.gz), a progress card that pops up while you work |
+| 📂 **Panel that follows the terminal** | `cd` in the shell and the SFTP panel follows you (OSC 7) |
+| 📊 **Monitoring bar** | Server CPU, memory, network, uptime, users and disks, like MobaXterm, plus the keystroke echo time to spot a slow network |
+| 🔐 **Sessions and master password** | Session folders, encrypted passwords (scrypt + AES-256-GCM), import from `~/.ssh/config` and PuTTY, export/import to another PC |
+| 🛡️ **Secure by default** | Host key verification (TOFU) that blocks on changes, isolated UI (sandbox, contextIsolation), no secrets in clear text on disk |
+| 🌐 **SSH tunnels** | Local (-L), remote (-R) and dynamic SOCKS, with automatic reconnection |
+| 🧩 **And more** | Recordable macros, X11 forwarding, tmux to keep sessions alive, folder sync, restore the previous session, light/dark theme, drag-to-dock layout |
 
 <p align="center">
-  <img src="docs/images/file-manager.png" alt="File manager SFTP" width="880">
+  <img src="docs/images/file-manager.png" alt="SFTP file manager" width="880">
 </p>
 
-## 🚀 Come provarlo
+## ⬇️ Download
 
-BimbaShell non si installa: tutto (sessioni, impostazioni, password cifrate) sta nella cartella `data\` accanto all'eseguibile.
+Grab `BimbaShell-<version>-portable.exe` from the [latest release](https://github.com/cheeztree/bimba-shell/releases/latest)
+and run it: nothing is installed. Everything (sessions, settings, encrypted passwords) lives in a `data\` folder next to the exe.
+
+The exe is not code-signed yet, so Windows SmartScreen may warn you the first time: choose **More info → Run anyway**.
+
+## 🛠️ Build from source
 
 ```powershell
 git clone https://github.com/cheeztree/bimba-shell.git
 cd bimba-shell
 npm install
-npm run dist        # crea release\BimbaShell-<versione>-portable.exe
+npm run dist        # creates release\BimbaShell-<version>-portable.exe
 ```
 
-Servono [Node.js](https://nodejs.org) 20+ e, per l'integrazione con gli appunti di Windows, i
-[Visual Studio Build Tools 2022](https://visualstudio.microsoft.com/visual-cpp-build-tools/) (carico di lavoro C++).
-Senza Build Tools l'app funziona lo stesso, ma copia/incolla e trascinamento restano interni all'app.
+You need [Node.js](https://nodejs.org) 20+ and, for the Windows clipboard integration, the
+[Visual Studio Build Tools 2022](https://visualstudio.microsoft.com/visual-cpp-build-tools/) (C++ workload).
+Without the Build Tools the app still works, but copy/paste and drag & drop of files stay inside the app.
 
 ---
 
-# 📖 Guida
+# 📖 Guide
 
-## Sviluppo
+## Development
 
 ```powershell
 npm install
-npm run dev         # app in modalità sviluppo
-npm test            # test (server SSH di prova in-process, nessun Docker)
+npm run dev           # app in development mode
+npm test              # tests (in-process test SSH server, no Docker)
 npm run typecheck
 npm run build
-npm run build:native  # addon appunti (native/wbclip.node), serve MSVC Build Tools 2022
-npm run dist        # .exe portable in release/ (compila anche l'addon)
+npm run build:native  # clipboard addon (native/wbclip.node), needs MSVC Build Tools 2022
+npm run dist          # portable .exe in release/ (also builds the addon)
 ```
 
-`npm run dev` compila l'addon se manca. Senza addon l'app funziona lo stesso, ma Ctrl+C/Ctrl+V restano interni all'app
-(niente scambio di file con Esplora file) e "Ricorda su questo PC" usa safeStorage di Electron invece di DPAPI diretto.
+`npm run dev` builds the addon if it is missing. Without the addon the app still works, but Ctrl+C/Ctrl+V stay inside
+the app (no file exchange with Explorer) and "Ricorda su questo PC" (remember on this PC) uses Electron's safeStorage
+instead of DPAPI directly.
 
-`npm run dist` produce `release\BimbaShell-<versione>-portable.exe`: un solo file da copiare dove vuoi (anche su
-chiavetta). Al primo avvio crea `data\` accanto all'exe. L'exe portable si scompatta in una cartella temporanea a ogni
-avvio, quindi parte in qualche secondo; `release\win-unpacked\` è la stessa app già scompattata (avvio immediato,
-copia l'intera cartella).
+`npm run dist` produces `release\BimbaShell-<version>-portable.exe`: a single file to copy anywhere (even a USB stick).
+On first start it creates `data\` next to the exe. The portable exe unpacks itself to a temporary folder at every start,
+so it takes a few seconds to open; `release\win-unpacked\` is the same app already unpacked (instant start, copy the
+whole folder).
 
-## Scorciatoie del file manager
+Test SSH+SFTP server for manual testing: `node scripts/test-sshd.mts 2222` (user `tester`, password `secret`; in the
+shell `cd <folder>` updates the SFTP panel via OSC 7; `~/cinquantamila` holds 50,000 files).
 
-| Tasto | Azione |
+## File manager shortcuts
+
+| Key | Action |
 | --- | --- |
-| F5 / F6 | Commander: copia / sposta la selezione nella cartella dell'altro pannello (con conferma della destinazione). Altrove F5 aggiorna |
-| F4, Invio o doppio clic su un file | Modifica nell'editor esterno (vedi sotto) |
-| Tab | Commander: cambia pannello |
-| F2, F7, F8 o Canc | Rinomina, nuova cartella, elimina (mai ricorsivo su `/`) |
-| Ctrl+C / Ctrl+X / Ctrl+V | Appunti di file (vedi sotto) |
-| Ctrl+R | Aggiorna |
-| Ctrl+F | Cerca file nella cartella e nelle sottocartelle |
-| Backspace, Alt+↑ / Alt+← / Alt+→ | Cartella superiore / indietro / avanti |
-| Ctrl+A, Ins o Spazio, Shift/Ctrl+clic | Selezione |
-| Ctrl+Alt+H | File nascosti |
-| Ctrl+T / Ctrl+W / Ctrl+Tab | Nuova connessione rapida / chiudi tab / tab successiva |
-| Ctrl+Shift+E / Ctrl+Shift+B | Terminale ↔ file manager / barra sessioni |
-| Ctrl+Shift+M | MultiExec (scrivi in tutti i terminali) |
+| F5 / F6 | Commander: copy / move the selection to the other pane's folder (destination is confirmed). Elsewhere F5 refreshes |
+| F4, Enter or double click on a file | Edit in the external editor (see below) |
+| Tab | Commander: switch pane |
+| F2, F7, F8 or Del | Rename, new folder, delete (never recursive on `/`) |
+| Ctrl+C / Ctrl+X / Ctrl+V | File clipboard (see below) |
+| Ctrl+R | Refresh |
+| Ctrl+F | Search files in the folder and its subfolders |
+| Backspace, Alt+↑ / Alt+← / Alt+→ | Parent folder / back / forward |
+| Ctrl+A, Ins or Space, Shift/Ctrl+click, drag a rectangle | Selection |
+| Ctrl+Alt+H | Hidden files |
+| Ctrl+T / Ctrl+W / Ctrl+Tab | New quick connection / close tab / next tab |
+| Ctrl+Shift+E / Ctrl+Shift+B | Terminal ↔ file manager / sessions sidebar |
+| Ctrl+Shift+M | MultiExec (type into every terminal) |
 
-Server SSH+SFTP di prova per test manuali: `node scripts/test-sshd.mts 2222` (utente `tester`, password `secret`; nella shell `cd <cartella>` aggiorna il pannello SFTP via OSC 7; `~/cinquantamila` contiene 50.000 file).
+## Restoring the previous session
 
-## Riprendere la sessione precedente
+If connections were open when you closed the app, on the next start it asks **Riprendere la sessione precedente?**
+(restore the previous session?) with the list of tabs. **Riprendi** (restore) reopens them in the same order, with the
+same view (terminal or file manager) and the same tab in front, reconnecting them one at a time; **No, inizia da zero**
+(start fresh) forgets them. The list lives in `data/last-session.json` and never contains passwords or passphrases:
+saved sessions use the ones encrypted in the vault, quick connections ask again.
 
-Se alla chiusura erano aperte delle connessioni, alla riapertura il programma chiede **Riprendere la sessione precedente?** con l'elenco delle schede. **Riprendi** le riapre nello stesso ordine, con la stessa vista (terminale o file manager) e la stessa scheda in primo piano, riconnettendole una alla volta; **No, inizia da zero** le dimentica. L'elenco sta in `data/last-session.json` e non contiene mai password o passphrase: le sessioni salvate usano quelle cifrate nel vault, le connessioni rapide le chiedono di nuovo.
+Each tab also goes back to its folders: the file manager panes and the SFTP panel next to the terminal reopen where
+they were, and the terminal runs `cd` into its previous folder. The terminal's folder is only known if the shell
+reports it (OSC 7: many distributions already do, otherwise use **⋯ → Attiva aggancio cartella nel terminale**, which is
+turned on again on restore); if it doesn't, the terminal starts in the home folder and nothing is typed.
 
-Riprendendo, ogni scheda torna anche nelle sue cartelle: i pannelli del file manager e il pannello SFTP accanto al terminale si riaprono dov'erano, e il terminale fa `cd` nella cartella di prima. Per il terminale la cartella si conosce solo se la shell la comunica (OSC 7: molte distribuzioni lo fanno già, altrimenti **⋯ → Attiva aggancio cartella nel terminale**, che alla ripresa viene riattivato); se non la comunica, il terminale parte dalla home e non viene scritto nulla.
+Terminal contents and running programs don't come back: when the connection closes, the server closes the shell. To
+keep them, use tmux (below).
 
-Il contenuto del terminale e i programmi in esecuzione non tornano: quando la connessione si chiude è il server a chiudere la shell. Per ritrovarli serve tmux (sotto).
+## Keep the session on the server (tmux)
 
-## Mantieni la sessione sul server (tmux)
+In a saved session, **Mantieni la sessione sul server (tmux)** (keep the session on the server) runs the terminal inside
+tmux on the server. If you close the tab or the app, or the connection drops, the session stays alive: commands keep
+running, and on reconnection (also from "restore the previous session" or **Riprova** / retry) you get the same screen
+in the same folder. Each saved session uses its own tmux name (`sshwb-…`; a second tab of the same session gets a
+different one). To really end the session on the server, type `exit`. tmux must be installed on the server: if it is
+missing, a normal shell opens with a warning. Inside tmux the SFTP panel doesn't receive the current folder (tmux
+doesn't forward it).
 
-Nella sessione salvata, **Mantieni la sessione sul server (tmux)** fa girare il terminale dentro tmux sul server. Chiudendo la scheda, il programma o perdendo la connessione, la sessione resta viva: i comandi continuano, e alla riconnessione (anche da "Riprendi la sessione precedente" o con **Riprova**) si ritrova la stessa schermata con la stessa cartella. Ogni sessione salvata usa un suo nome tmux (`sshwb-…`; una seconda scheda della stessa sessione ne prende uno diverso). Per chiudere davvero la sessione sul server si scrive `exit`. Serve tmux installato sul server: se manca, si apre una shell normale con un avviso. Dentro tmux il pannello SFTP non riceve la cartella corrente (tmux non la inoltra).
+## Theme
 
-## Tema
+The ☀ / ☾ button at the top right of the tab bar switches between the dark theme (default) and the light one: the UI,
+the terminal and the native parts of the window change together. The choice is saved in the settings.
 
-Il pulsante ☀ / ☾ in alto a destra, nella barra delle schede, passa dal tema scuro (predefinito) a quello chiaro e viceversa: cambiano insieme interfaccia, terminale e parti native della finestra. La scelta resta salvata nelle impostazioni.
+## Terminal
 
-## Terminale
+Like MobaXterm/PuTTY: selecting text copies it to the clipboard. Right click (or middle click) pastes: with a
+selection, it pastes that at the prompt, so you can select a command and right click to type it again.
+Ctrl+Shift+C / Ctrl+Shift+V copy and paste from the keyboard, Ctrl+Shift+F searches.
 
-Come in MobaXterm/PuTTY: selezionare del testo lo copia negli appunti. Il tasto destro (o il clic centrale) incolla: se c'è una selezione, incolla quella al prompt, quindi basta selezionare un comando e premere il tasto destro per riscriverlo. Ctrl+Shift+C / Ctrl+Shift+V copiano e incollano da tastiera, Ctrl+Shift+F cerca.
+## SFTP panel and monitoring bar
 
-## Pannello SFTP e barra di monitoraggio
+Drag the SFTP panel next to the terminal by its title bar: drop zones appear on the left, on the right and at the
+bottom; release on the one you want (Esc cancels). The position is saved; the panel's **⋯** menu can also hide it.
 
-Il pannello SFTP accanto al terminale si sposta trascinandolo per la barra del titolo: compaiono le zone **A sinistra**, **A destra** e **Sotto**, si rilascia su quella voluta (Esc annulla). La posizione resta salvata; dal menu **⋯** del pannello si può anche nasconderlo.
+The same way you can move the **sidebar** (sessions / macros / tunnels), by dragging the ⠿ handle next to the tabs to
+the left or right edge of the window, and the **transfer queue**, by dragging its title bar to the top (under the tabs)
+or the bottom. Positions and sizes are saved.
 
-Allo stesso modo si spostano la **barra laterale** (Sessioni / Macro / Tunnel), trascinando la maniglia ⠿ accanto alle schede verso il bordo sinistro o destro della finestra, e la **coda trasferimenti**, trascinando la sua barra del titolo in alto (sotto le schede) o in basso. Le posizioni e le dimensioni restano salvate.
+Under each session, like in MobaXterm, the **monitoring bar** shows the server name, the keystroke echo time, CPU usage
+with a small graph, used / total memory, outgoing and incoming network traffic (Mb/s), uptime, logged-in users and disk
+usage (orange above 50%, red above 90%). The data is read every 3 seconds with a command on the same connection
+(`/proc`, `who`, `df`), only for the tab in front. It works on Linux servers; otherwise the bar says it isn't
+available. The **×** hides it; turn it back on from the SFTP panel's **⋯** menu or the 📊 button in the tab bar.
 
-Sotto ogni sessione, come in MobaXterm, la **barra di monitoraggio** mostra il nome del server, l'uso della CPU con un piccolo grafico, la memoria usata / totale, la rete in uscita e in entrata (Mb/s), da quanto è acceso, gli utenti collegati e l'occupazione dei dischi (arancione oltre il 50%, rosso oltre il 90%). I dati si leggono ogni 3 secondi con un comando sulla stessa connessione (`/proc`, `who`, `df`), solo per la scheda in primo piano. Funziona sui server Linux; altrimenti la barra dice che non è disponibile. La **×** la nasconde; si riattiva dal menu **⋯** del pannello SFTP.
+The **echo time** (keyboard icon) is the time between a key you type and its echo on screen (median of the last 20
+keys). It includes the round trip to the server, so if typing feels slow and this number is high, the delay comes from
+the network or the server, not from the app (which adds 1–2 ms).
 
 ## MultiExec
 
-Il pulsante **MultiExec** nella barra delle tab (o Ctrl+Shift+M, anche dal terminale) affianca in una griglia tutti i terminali aperti: quello che scrivi in uno va a tutti, compresi incolla e macro. Ogni terminale ha l'interruttore **Riceve** per escluderlo: un terminale escluso riceve solo quello che scrivi al suo interno. Il pulsante, rosso mentre MultiExec è attivo, indica quanti terminali ricevono; cliccalo (o Ctrl+Shift+M) per tornare alle tab. Le frecce vengono inviate a ciascun terminale nella modalità che si aspetta, anche se in uno c'è vim e negli altri la shell.
+The **MultiExec** button in the tab bar (or Ctrl+Shift+M, also from the terminal) lays out every open terminal in a
+grid: what you type in one goes to all of them, pastes and macros included. Each terminal has a **Riceve** (receive)
+switch to leave it out: an excluded terminal only gets what you type inside it. The button, red while MultiExec is on,
+shows how many terminals receive; click it (or Ctrl+Shift+M) to go back to tabs. Arrow keys are sent to each terminal in
+the mode it expects, even if one runs vim and the others a shell.
 
-## Macro
+## Macros
 
-Scheda **Macro** nella barra laterale, accanto a Sessioni. **● Registra macro** cattura quello che scrivi nel terminale della tab attiva; nella barra in alto compare REC con **Stop**, che apre l'editor per dare un nome alla macro. Una macro si esegue nel terminale attivo con ▶, con doppio clic o Invio sulla lista, oppure con la sua scorciatoia mentre sei nel terminale. Le scorciatoie devono usare Alt o Ctrl+Shift, oppure un tasto funzione, così Ctrl+C, Ctrl+R e gli altri tasti restano alla shell. Tasto destro sulla macro per modificarla, duplicarla, spostarla o eliminarla.
+**Macro** tab in the sidebar, next to sessions. **● Registra macro** (record macro) captures what you type in the active
+tab's terminal; REC appears at the top with **Stop**, which opens the editor to name the macro. Run a macro in the
+active terminal with ▶, double click or Enter in the list, or with its shortcut while in the terminal. Shortcuts must
+use Alt or Ctrl+Shift, or a function key, so Ctrl+C, Ctrl+R and the other keys stay with the shell. Right click a macro
+to edit, duplicate, move or delete it.
 
-Una macro è testo modificabile: ogni a capo è Invio, i tasti speciali si scrivono tra graffe (`{Tab}` `{Esc}` `{Up}` `{Down}` `{Left}` `{Right}` `{Home}` `{End}` `{Del}` `{Backspace}` `{F1}`…`{F12}` `{Ctrl+C}`), `{wait 1500}` fa una pausa in ms, `{x1b}` è un byte qualsiasi e `{{` è una graffa. La registrazione conserva come `{wait}` solo le pause di almeno 1 secondo, non i tempi di battitura. In vim e less le frecce vengono inviate nella modalità che il programma si aspetta.
+A macro is editable text: each line break is Enter, special keys go in braces (`{Tab}` `{Esc}` `{Up}` `{Down}`
+`{Left}` `{Right}` `{Home}` `{End}` `{Del}` `{Backspace}` `{F1}`…`{F12}` `{Ctrl+C}`), `{wait 1500}` pauses in ms,
+`{x1b}` is any byte and `{{` is a literal brace. Recording keeps as `{wait}` only pauses of at least 1 second, not typing
+speed. In vim and less, arrow keys are sent in the mode the program expects.
 
-Le macro stanno in `data/macros.json`, **in chiaro** (come in MobaXterm): non registrare password.
+Macros are stored in `data/macros.json` **in clear text** (as in MobaXterm): don't record passwords.
 
-## X11 (programmi grafici)
+## X11 (graphical programs)
 
-Nella sessione salvata o nella connessione rapida, **Inoltro X11** fa comparire su questo PC le finestre dei programmi grafici avviati sul server (`xclock`, `gedit`, `virt-manager`…). Serve un server X già avviato su Windows, per esempio VcXsrv con «Disable access control», Xming o X410; il display predefinito è `localhost:0`. Come PuTTY, al server viene dato un cookie casuale: ogni finestra che torna indietro deve presentarlo, altrimenti la connessione viene rifiutata; poi passa al server X locale senza autorizzazione. Se nessun server X è in ascolto, il terminale lo dice una volta. Se il server non permette X11 (`X11Forwarding no` in sshd_config, oppure manca `xauth`), la shell si apre comunque con un avviso.
+In a saved session or a quick connection, **Inoltro X11** (X11 forwarding) shows on this PC the windows of graphical
+programs started on the server (`xclock`, `gedit`, `virt-manager`…). You need an X server already running on Windows,
+for example VcXsrv with "Disable access control", Xming or X410; the default display is `localhost:0`. Like PuTTY, the
+server gets a random cookie: every window coming back must present it, or the connection is refused; it is then passed
+to the local X server without authentication. If no X server is listening, the terminal says so once. If the server
+doesn't allow X11 (`X11Forwarding no` in sshd_config, or `xauth` missing), the shell still opens with a warning.
 
-## Tunnel SSH
+## SSH tunnels
 
-Scheda **Tunnel** nella barra laterale (come MobaSSHTunnel). Ogni tunnel usa una **sessione salvata** come server (host, utente e password del vault) e ha una sua connessione SSH, indipendente dalle tab: si avvia e si ferma con ▶/■, doppio clic o Invio. Tre tipi:
+**Tunnel** tab in the sidebar (like MobaSSHTunnel). Each tunnel uses a **saved session** as its server (host, user and
+password from the vault) and has its own SSH connection, independent of the tabs: start and stop it with ▶/■, double
+click or Enter. Three types:
 
-- **Locale (-L)**: una porta di questo PC raggiunge, attraverso il server, un servizio che il server vede (es. `localhost:15432` → `db-interno:5432`).
-- **Remoto (-R)**: una porta sul server raggiunge un servizio di questo PC o della tua rete.
-- **Dinamico (SOCKS)**: un proxy SOCKS 4/4a/5 su questo PC; i programmi configurati per usarlo escono dal server.
+- **Local (-L)**: a port on this PC reaches, through the server, a service the server can see (e.g. `localhost:15432` →
+  `internal-db:5432`).
+- **Remote (-R)**: a port on the server reaches a service on this PC or your network.
+- **Dynamic (SOCKS)**: a SOCKS 4/4a/5 proxy on this PC; programs configured to use it go out through the server.
 
-Per sicurezza la porta ascolta solo su questo PC (o solo sul localhost del server); **Accetta connessioni da altri computer** la apre alla rete, con un avviso. Se la porta è già occupata il tunnel si ferma subito, senza chiedere la password. Se la connessione cade, il tunnel si riconnette da solo (dopo 2, 5, 10, 30, 60 s) senza fare domande: una chiave host cambiata o una password rifiutata lo fermano con l'errore sulla riga. **Avvia all'apertura del programma** lo avvia dopo la richiesta della master password. Il numero sulla scheda indica i tunnel attivi. I tunnel stanno in `data/tunnels.json` (nessun segreto: la password resta nel vault o, se l'hai digitata, solo in memoria).
+For safety the port only listens on this PC (or only on the server's localhost); **Accetta connessioni da altri
+computer** (accept connections from other computers) opens it to the network, with a warning. If the port is already in
+use the tunnel stops at once, without asking for the password. If the connection drops, the tunnel reconnects by itself
+(after 2, 5, 10, 30, 60 s) without asking anything: a changed host key or a rejected password stop it with the error on
+its row. **Avvia all'apertura del programma** (start when the app opens) starts it after the master password prompt. The
+number on the tab shows the active tunnels. Tunnels are stored in `data/tunnels.json` (no secrets: the password stays
+in the vault or, if you typed it, in memory only).
 
-## Ricerca file
+## File search
 
-**Ctrl+F** in un pannello (o la lente accanto ad Aggiorna, o il menu col tasto destro) cerca nella cartella corrente e nelle sottocartelle, sul server o su questo PC. Nome: `*.log;*.conf` con i caratteri jolly, oppure una parte del nome (`nginx`), senza distinguere maiuscole e minuscole. Si può limitare a soli file o sole cartelle, alla data di modifica, e includere i nascosti. I risultati arrivano mentre la ricerca procede; doppio clic o Invio mostra l'elemento nel pannello, F4 apre un file nell'editor. La ricerca usa solo SFTP (funziona anche senza shell sul server), non segue i link alle cartelle (niente cicli), salta le cartelle non leggibili contandole e si ferma a 5000 risultati.
+**Ctrl+F** in a pane (or the magnifier next to Refresh, or the right-click menu) searches the current folder and its
+subfolders, on the server or on this PC. Name: `*.log;*.conf` with wildcards, or part of the name (`nginx`), case
+insensitive. You can limit it to files or folders only, by modification date, and include hidden ones. Results arrive as
+the search goes; double click or Enter shows the item in the pane, F4 opens a file in the editor. Search only uses SFTP
+(it works even without a shell on the server), doesn't follow links to folders (no loops), skips unreadable folders
+while counting them and stops at 5,000 results.
 
-## Sincronizzazione cartelle
+## Folder sync
 
-Nel file manager, **⇅ Sincronizza…** confronta una cartella del PC con una del server (proposte: quelle aperte nei pannelli). Direzione PC → server, server → PC o entrambe; un file viene copiato quando è più recente, oppure anche quando ha dimensione diversa, oppure solo per dimensione. Le cartelle nuove vengono copiate intere. **Escludi** toglie nomi in qualsiasi cartella (predefiniti: `.git`, `node_modules`, `*.tmp`, `~$*`, `*.swp`…). Con la copia speculare, quello che non c'è nell'origine viene eliminato nella destinazione; non c'è con "entrambe". Prima di toccare qualcosa compare l'**anteprima**: ogni operazione si può deselezionare, i conflitti (file da una parte e cartella dall'altra, stessa data ma dimensione diversa) restano da risolvere a mano. Le copie passano dalla coda trasferimenti, conservando la data di modifica, quindi una seconda sincronizzazione non trova differenze.
+In the file manager, **⇅ Sincronizza…** (sync) compares a folder on this PC with one on the server (the ones open in
+the panes are suggested). Direction PC → server, server → PC or both; a file is copied when it is newer, or also when
+its size differs, or by size only. New folders are copied whole. **Escludi** (exclude) skips names in any folder
+(defaults: `.git`, `node_modules`, `*.tmp`, `~$*`, `*.swp`…). With mirror copy, what is missing from the source is
+deleted from the destination; not available with "both". Before touching anything a **preview** appears: every
+operation can be unticked, conflicts (a file on one side and a folder on the other, same date but different size) are
+left for you to resolve. Copies go through the transfer queue and keep the modification date, so a second sync finds no
+differences.
 
-**⟳ Mantieni aggiornato…** segue una cartella del PC e carica sul server ogni file creato o salvato, poco dopo l'ultima modifica (le cartelle nuove intere). Volendo elimina sul server i file eliminati sul PC, e prima fa una sincronizzazione iniziale PC → server. Una barra sopra i pannelli mostra cosa sta seguendo e quanti file ha caricato; si ferma con **■ Ferma** o quando la sessione si chiude.
+**⟳ Mantieni aggiornato…** (keep up to date) watches a folder on this PC and uploads to the server every file created
+or saved, shortly after the last change (new folders whole). Optionally it deletes on the server the files deleted on
+the PC, and it first does an initial PC → server sync. A bar above the panes shows what it is watching and how many
+files it uploaded; it stops with **■ Ferma** (stop) or when the session closes.
 
-## Editor esterno
+## External editor
 
-F4 (o doppio clic) su un file remoto lo scarica in `data/cache/edit/` e lo apre nell'editor. Ogni salvataggio viene caricato sul server, riscrivendo il file sul posto: restano proprietario, gruppo e permessi. Un salvataggio che non cambia il contenuto non viene caricato. La barra **In modifica**, sopra la coda, elenca i file seguiti con l'ora dell'ultimo caricamento. Da lì puoi riaprire l'editor, caricare subito (per riprovare dopo un errore), mostrare la copia locale o smettere di seguire il file.
+F4 (or double click) on a remote file downloads it to `data/cache/edit/` and opens it in the editor. Every save is
+uploaded to the server, rewriting the file in place: owner, group and permissions are kept. A save that doesn't change
+the content isn't uploaded. The **In modifica** (being edited) bar above the queue lists the watched files with the time
+of the last upload. From there you can reopen the editor, upload now (to retry after an error), show the local copy or
+stop watching the file.
 
-- **Conflitti**: se nel frattempo qualcun altro ha cambiato il file sul server, prima di sovrascriverlo compare un avviso con date e dimensioni. Se scegli "Non caricare", il prossimo "Carica ora" carica senza chiedere di nuovo per quella versione.
-- **Editor**: di default è il programma associato da Windows al tipo di file. I file senza estensione e quelli che Windows eseguirebbe (`.exe`, `.bat`, `.ps1`, `.vbs`, `.js`…) si aprono sempre nel Blocco note. Con "Cambia…" nella barra scegli un editor fisso (es. Notepad++, VS Code), salvato in `settings.json`.
-- **Sessione chiusa**: i file smettono di essere seguiti, ma la copia locale resta finché non la rimuovi, quindi le modifiche non caricate non vanno perse. Le copie lasciate da esecuzioni precedenti vengono eliminate dopo 7 giorni.
-- I file locali si aprono semplicemente nell'editor.
+- **Conflicts**: if someone else changed the file on the server in the meantime, a warning with dates and sizes appears
+  before overwriting it. If you choose not to upload, the next "upload now" uploads without asking again for that
+  version.
+- **Editor**: by default, the program Windows associates with the file type. Files without an extension and the ones
+  Windows would run (`.exe`, `.bat`, `.ps1`, `.vbs`, `.js`…) always open in Notepad. "Cambia…" (change) in the bar
+  picks a fixed editor (e.g. Notepad++, VS Code), saved in `settings.json`.
+- **Session closed**: files stop being watched, but the local copy stays until you remove it, so unsaved uploads are not
+  lost. Copies left by previous runs are deleted after 7 days.
+- Local files simply open in the editor.
 
-## Appunti (Ctrl+C / Ctrl+X / Ctrl+V)
+## Clipboard (Ctrl+C / Ctrl+X / Ctrl+V)
 
-- Tra pannelli locale/remoto, tra due server, nello stesso server (`cp -a` / `mv` sul server; se l'account è solo SFTP i file passano dall'app).
-- Da Esplora file: copia (o taglia) i file in Esplora, poi Ctrl+V in un pannello.
-- Verso Esplora file: i file locali copiati nell'app si incollano direttamente in Esplora. I file e le cartelle
-  remoti copiati con Ctrl+C si incollano subito in Esplora come "file virtuali": non c'è attesa né coda, è Esplora
-  a mostrare l'avanzamento e i byte arrivano via SFTP mentre copia. Solo se Windows rifiuta gli appunti (o la
-  selezione supera 20.000 elementi o percorsi di 259 caratteri) si torna al vecchio modo: download in
-  `data\cache\clipboard`, in automatico quando passi a un'altra finestra (fino a 100 MB) o con il menu contestuale
-  "Copia per Esplora file". Ctrl+X su file remoti usa sempre il vecchio modo.
-- Testo negli appunti che è un percorso (`C:\...`, `/var/www`, `file://`, `sftp://`): Ctrl+V apre quella cartella.
-- Ctrl+Shift+C copia i nomi, Ctrl+Alt+C i percorsi completi, Ctrl+[ / Ctrl+] il percorso del pannello locale / remoto.
+- Between local/remote panes, between two servers, within the same server (`cp -a` / `mv` on the server; with an
+  SFTP-only account the files go through the app).
+- From Explorer: copy (or cut) files in Explorer, then Ctrl+V in a pane.
+- To Explorer: local files copied in the app paste directly into Explorer. Remote files and folders copied with Ctrl+C
+  paste into Explorer at once as "virtual files": no waiting, no queue, Explorer shows the progress while the bytes
+  arrive over SFTP. Only if Windows refuses the clipboard (or the selection exceeds 20,000 items or 259-character paths)
+  does it fall back to the old way: download to `data\cache\clipboard`, automatically when you switch to another window
+  (up to 100 MB) or with the context menu "Copia per Esplora file". Ctrl+X on remote files always uses the old way.
+- Clipboard text that is a path (`C:\...`, `/var/www`, `file://`, `sftp://`): Ctrl+V opens that folder.
+- Ctrl+Shift+C copies names, Ctrl+Alt+C full paths, Ctrl+[ / Ctrl+] the path of the local / remote pane.
 
-## Coda trasferimenti e drag & drop
+## Transfer queue and drag & drop
 
-- Ogni incolla o trascinamento diventa una voce della coda (barra in basso, clic per espandere). "Paralleli" decide
-  quante voci girano insieme (predefinito 2); ognuna usa una propria connessione SFTP, aperta con le credenziali
-  già inserite (tenute solo in memoria). Con l'autenticazione a due fattori si usano canali extra sulla connessione principale.
-- Per voce: pausa, riprendi, annulla, riprova, sposta su/giù. Una pausa o una caduta di rete riprende dal punto
-  in cui si era fermata (file temporaneo `.wbpart`, rinominato solo a trasferimento completo). Gli errori di rete
-  vengono ritentati in automatico (3 volte, dopo 2 s, 5 s e 15 s; "Tentativi" nella coda). "Nome temporaneo" (attivo
-  di serie) si può spegnere per i server che non permettono di rinominare: allora si scrive direttamente sul nome
-  finale, senza ripresa, e un file interrotto viene eliminato.
-- Trascina file tra i pannelli (anche tra due server) o da/verso Esplora file. Rilascia su una cartella per copiare
-  lì dentro, altrove nel pannello per la cartella aperta. Tieni premuto Shift al rilascio per spostare.
-  I file remoti trascinati in Esplora arrivano come con Ctrl+C / Ctrl+V: Esplora mostra l'avanzamento e li scarica via SFTP.
+- Every paste or drag becomes a queue item (bar at the bottom, click to expand). While the queue is closed, a card above
+  it shows the transfers in progress and the ones just finished, then goes away by itself. "Paralleli" (parallel) sets
+  how many items run together (default 2); each uses its own SFTP connection, opened with the credentials you already
+  entered (kept in memory only). With two-factor authentication extra channels on the main connection are used.
+- Per item: pause, resume, cancel, retry, move up/down. A pause or a network drop resumes from where it stopped
+  (temporary `.wbpart` file, renamed only when the transfer completes). Network errors are retried automatically (3
+  times, after 2 s, 5 s and 15 s; "Tentativi" in the queue). "Nome temporaneo" (temporary name, on by default) can be
+  turned off for servers that don't allow renaming: then the final name is written directly, without resume, and an
+  interrupted file is deleted.
+- "Cartelle compresse" (compressed folders): when downloading a folder, the server compresses it on the fly (tar.gz) and
+  it is extracted here as it arrives, much faster with many small files. Needs a Linux server with tar; otherwise the
+  folder is downloaded normally.
+- Drag files between panes (also between two servers) or to/from Explorer. Drop on a folder to copy into it, elsewhere in
+  the pane for the open folder. Hold Shift when dropping to move. Remote files dragged into Explorer arrive like with
+  Ctrl+C / Ctrl+V: Explorer shows the progress and downloads them over SFTP.
 
-## Sessioni salvate e master password
+## Saved sessions and master password
 
-- Barra a sinistra (Ctrl+Shift+B per mostrarla/nasconderla, larghezza trascinabile): cartelle annidate, ricerca,
-  doppio clic o Invio per connettersi, F2 modifica, Canc elimina, Ins nuova sessione, menu contestuale per
-  duplicare, creare/rinominare/eliminare cartelle. Trascina sessioni e cartelle per riorganizzarle.
-- Pulsante "Importa / Esporta…" in fondo alla barra:
-  - "Importa da ~/.ssh/config o PuTTY": legge `~/.ssh/config` (con `Include`, `Host *` e pattern come OpenSSH) e le
-    sessioni SSH di PuTTY dal registro. Le sessioni già presenti (stesso utente, host e porta) vengono saltate.
-  - "Esporta server e impostazioni": un file JSON con server e cartelle e, a scelta, tunnel, macro, preferiti,
-    impostazioni e impronte dei server già verificati. Le password salvate ci vanno solo se lo chiedi, cifrate
-    (scrypt + AES-256-GCM) con una password scelta per quel file, non con la master password.
-  - "Importa da un file esportato": mostra cosa contiene e lo aggiunge a quello che c'è. Niente viene sovrascritto
-    o cancellato: un server con lo stesso nome, host, porta e utente non si duplica, l'impronta di un server già
-    noto resta quella che c'era, le impostazioni del file si usano solo se lo spunti. Per importare le password
-    serve la password del file e una master password impostata (e sbloccata) su questo PC.
-- Le password e le passphrase si salvano solo cifrate con la master password (AES-256-GCM, chiave derivata con
-  scrypt) in `data\vault.json`. `data\sessions.json` non contiene segreti. Il segreto resta nel processo principale:
-  l'interfaccia non lo riceve mai.
-- "Ricorda su questo PC" protegge la chiave con DPAPI per l'utente Windows corrente (`data\vault.local.json`): su un
-  altro PC, o con un altro utente, la master password viene chiesta di nuovo. Ogni PC che ricorda ha una sua voce.
-- Master password dimenticata: "Password dimenticata?" elimina le password salvate; le sessioni restano.
-- Ctrl+T resta la connessione rapida senza salvataggio.
+- Sidebar (Ctrl+Shift+B to show/hide it, resizable): nested folders, search, double click or Enter to connect, F2 edit,
+  Del delete, Ins new session, context menu to duplicate and to create/rename/delete folders. Drag sessions and folders
+  to reorganize them.
+- "Importa / Esporta…" (import / export) button at the bottom of the sidebar:
+  - "Importa da ~/.ssh/config o PuTTY": reads `~/.ssh/config` (with `Include`, `Host *` and patterns like OpenSSH) and
+    PuTTY's SSH sessions from the registry. Sessions already present (same user, host and port) are skipped.
+  - "Esporta server e impostazioni" (export servers and settings): a JSON file with servers and folders and, if you want,
+    tunnels, macros, bookmarks, settings and the fingerprints of already verified servers. Saved passwords are included
+    only if you ask, encrypted (scrypt + AES-256-GCM) with a password chosen for that file, not with the master password.
+  - "Importa da un file esportato" (import from an exported file): shows what it contains and adds it to what you have.
+    Nothing is overwritten or deleted: a server with the same name, host, port and user isn't duplicated, the
+    fingerprint of an already known server stays as it was, the file's settings are used only if you tick them. To
+    import passwords you need the file's password and a master password set (and unlocked) on this PC.
+- Passwords and passphrases are only saved encrypted with the master password (AES-256-GCM, key derived with scrypt) in
+  `data\vault.json`. `data\sessions.json` contains no secrets. Secrets stay in the main process: the UI never receives
+  them.
+- "Ricorda su questo PC" (remember on this PC) protects the key with DPAPI for the current Windows user
+  (`data\vault.local.json`): on another PC, or as another user, the master password is asked again. Each PC that
+  remembers has its own entry.
+- Forgotten master password: "Password dimenticata?" deletes the saved passwords; the sessions stay.
+- Ctrl+T is still the quick connection without saving.
 
-## Dati (portable)
+## Data (portable)
 
-Tutto sta in `data\` accanto all'eseguibile (in sviluppo: nella cartella del progetto): host noti, sessioni,
-password cifrate, impostazioni, cache e profilo Chromium. Niente in `%APPDATA%`, salvo che la cartella non sia scrivibile.
+Everything lives in `data\` next to the executable (in development: in the project folder): known hosts, sessions,
+encrypted passwords, settings, cache and Chromium profile. Nothing in `%APPDATA%`, unless the folder isn't writable.
 
-Vedi `docs/research.md` per le fonti e i comportamenti da replicare.
+See `docs/research.md` (Italian) for sources and the behaviours to replicate.
 
-## 📜 Licenza
+## 📜 License
 
-BimbaShell è software libero, distribuito con licenza [GNU GPL v3.0 o successiva](LICENSE): puoi usarlo, studiarlo,
-modificarlo e ridistribuirlo, ma ogni versione modificata che distribuisci deve restare libera, con il codice sorgente
-disponibile sotto la stessa licenza.
+BimbaShell is free software, released under the [GNU GPL v3.0 or later](LICENSE): you can use, study, modify and
+redistribute it, but any modified version you distribute must stay free, with its source code available under the same
+license.
 
 Copyright © 2026 cheeztree
