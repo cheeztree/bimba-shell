@@ -1,4 +1,4 @@
-# SSH Workbench
+# BimbaShell
 
 Client SSH/SFTP portable per Windows: terminale a tab (stile MobaXterm) e file manager SFTP (stile WinSCP).
 
@@ -17,7 +17,7 @@ npm run dist        # .exe portable in release/ (compila anche l'addon)
 `npm run dev` compila l'addon se manca. Senza addon l'app funziona lo stesso, ma Ctrl+C/Ctrl+V restano interni all'app
 (niente scambio di file con Esplora file) e "Ricorda su questo PC" usa safeStorage di Electron invece di DPAPI diretto.
 
-`npm run dist` produce `release\SSHWorkbench-<versione>-portable.exe`: un solo file da copiare dove vuoi (anche su
+`npm run dist` produce `release\BimbaShell-<versione>-portable.exe`: un solo file da copiare dove vuoi (anche su
 chiavetta). Al primo avvio crea `data\` accanto all'exe. L'exe portable si scompatta in una cartella temporanea a ogni
 avvio, quindi parte in qualche secondo; `release\win-unpacked\` è la stessa app già scompattata (avvio immediato,
 copia l'intera cartella).

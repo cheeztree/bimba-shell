@@ -40,11 +40,11 @@
     "react-dom": "^19.3.1",
     "ssh2": "^1.17.0"
   },
-  "productName": "SSH Workbench",
+  "productName": "BimbaShell",
   "private": true,
   "build": {
-    "appId": "dev.sshworkbench.app",
-    "productName": "SSH Workbench",
+    "appId": "dev.bimbashell.app",
+    "productName": "BimbaShell",
     "directories": {
       "output": "release"
     },
@@ -52,12 +52,13 @@
       "out/**/*"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         "portable"
       ]
     },
     "portable": {
-      "artifactName": "SSHWorkbench-${version}-portable.exe"
+      "artifactName": "BimbaShell-${version}-portable.exe"
     },
     "extraResources": [
       {

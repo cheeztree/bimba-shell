@@ -1,4 +1,4 @@
-import { accessSync, constants, mkdirSync } from 'node:fs'
+import { accessSync, constants, existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
 
@@ -44,7 +44,9 @@ export function resolveDataPaths(): DataPaths {
   let portable = true
   if (!writable(dataDir)) {
     portable = false
-    dataDir = join(app.getPath('appData'), 'SSH Workbench')
+    // fallback folder in %APPDATA%; the one used before the rename is kept if it already exists
+    const old = join(app.getPath('appData'), 'SSH Workbench')
+    dataDir = existsSync(old) ? old : join(app.getPath('appData'), 'BimbaShell')
     mkdirSync(dataDir, { recursive: true })
   }
 
