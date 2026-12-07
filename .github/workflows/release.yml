@@ -19,7 +19,14 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      # The repository uses SHA-256 object ids, which actions/checkout can't fetch yet: plain git does
+      - name: Checkout (SHA-256 repository)
+        shell: bash
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
 
       - uses: actions/setup-node@v4
         with:
