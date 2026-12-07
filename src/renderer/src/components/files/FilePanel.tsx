@@ -111,6 +111,8 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
   const [focusName, setFocusName] = useState<string | null>(null)
   const [anchorName, setAnchorName] = useState<string | null>(null)
   const [search, setSearch] = useState('')
+  /** The list has keyboard focus: show the cursor row even where `active` is never set (SFTP sidebar). */
+  const [listFocused, setListFocused] = useState(false)
   const searchTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
@@ -384,6 +386,8 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
       if (i >= 0) {
         setSearch(q)
         focusRow(i)
+        // select the match too, as Explorer does, so it is clearly visible
+        setSelected(rows[i].name === '..' ? new Set() : new Set([rows[i].name]))
       }
       clearTimeout(searchTimer.current)
       searchTimer.current = setTimeout(() => setSearch(''), 1500)
@@ -776,6 +780,8 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
         role="grid"
         aria-label={`${props.title} ${shownPath}`}
         onKeyDown={onKeyDown}
+        onFocus={(e) => e.target === e.currentTarget && setListFocused(true)}
+        onBlur={(e) => e.target === e.currentTarget && setListFocused(false)}
         onPointerDown={onListPointerDown}
         onContextMenu={rowMenu}
         onDragOver={onListDragOver}
@@ -809,7 +815,7 @@ export function FilePanel(props: FilePanelProps): React.JSX.Element {
             return (
               <div
                 key={r.name}
-                className={`fp-row ${isSel ? 'sel' : ''} ${isFocus && active ? 'focus' : ''} ${r.hidden ? 'hidden-file' : ''} ${cut && cut.dir === shownPath && cut.names.has(r.name) ? 'cut' : ''} ${dropTarget?.row === r.name ? 'drop-row' : ''}`}
+                className={`fp-row ${isSel ? 'sel' : ''} ${isFocus && (active || listFocused) ? 'focus' : ''} ${r.hidden ? 'hidden-file' : ''} ${cut && cut.dir === shownPath && cut.names.has(r.name) ? 'cut' : ''} ${dropTarget?.row === r.name ? 'drop-row' : ''}`}
                 style={{ transform: `translateY(${v.start}px)`, gridTemplateColumns: grid }}
                 data-name={r.name}
                 onDragStart={(e) => onRowDragStart(e, r)}
