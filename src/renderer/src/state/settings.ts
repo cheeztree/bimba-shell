@@ -22,6 +22,9 @@ export function updateLayout(patch: Partial<LayoutSettings>): void {
   updateSettings((s) => ({ ...s, layout: { ...s.layout, ...patch } }))
 }
 
+/** Current settings outside React (read at the moment of use). */
+export const getSettings = (): Settings => current
+
 export function useSettings(): Settings {
   return useSyncExternalStore(
     (cb) => {

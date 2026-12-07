@@ -28,7 +28,7 @@
 
 | | |
 | --- | --- |
-| 🖥️ **Tabbed terminal** | GPU-rendered xterm, copy on select and paste with right click (like PuTTY), search, MultiExec to type into every terminal at once |
+| 🖥️ **Tabbed terminal** | GPU-rendered xterm, predictive local echo for far-away servers (like Mosh), copy on select and paste with right click (like PuTTY), search, MultiExec to type into every terminal at once |
 | 📁 **SFTP file manager** | Explorer or two-pane Commander mode, F5/F6 copy/move, recursive search, external editor with automatic upload on every save |
 | 🔁 **Windows Explorer integration** | Ctrl+C / Ctrl+V and drag & drop both ways: remote files paste straight into Explorer and stream over SFTP while Windows copies them |
 | 🚚 **Transfer queue** | Parallel transfers on dedicated connections, pause and resume from the exact byte, automatic retries, folders downloaded compressed on the fly (tar.gz), a progress card that pops up while you work |
@@ -145,6 +145,14 @@ the terminal and the native parts of the window change together. The choice is s
 Like MobaXterm/PuTTY: selecting text copies it to the clipboard. Right click (or middle click) pastes: with a
 selection, it pastes that at the prompt, so you can select a command and right click to type it again.
 Ctrl+Shift+C / Ctrl+Shift+V copy and paste from the keyboard, Ctrl+Shift+F searches.
+
+**Predictive local echo** (far-away servers): on a distant server every key needs a full round trip before it shows
+up. When the measured echo time is above 30 ms, BimbaShell draws the keys you type at the end of a shell prompt right
+away and then quietly drops the server's echo of them, like Mosh. If the server answers something else (tab completion,
+syntax highlighting), the guess is taken back and the server's output is shown, so the screen always ends up exactly as
+the server draws it. It never predicts in full-screen programs (vim, less, top), mid-line, in pastes, or on a new line
+before the server has echoed a key, so password prompts are never shown. Turn it off from the SFTP panel's **⋯** menu:
+"Eco locale predittiva (server lontani)".
 
 ## SFTP panel and monitoring bar
 

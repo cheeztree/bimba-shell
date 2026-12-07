@@ -187,11 +187,20 @@ export interface EditorSettings {
   path: string
 }
 
+export interface TerminalSettings {
+  /**
+   * Predictive local echo (see shared/predictEcho.ts): typed keys show up before the server echoes them.
+   * auto = only when the measured echo time is noticeable (far-away servers); on = always; off = never.
+   */
+  predictiveEcho: 'auto' | 'on' | 'off'
+}
+
 export interface Settings {
   layout: LayoutSettings
   bookmarks: Bookmark[]
   transfers: TransferSettings
   editor: EditorSettings
+  terminal: TerminalSettings
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -216,7 +225,8 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   bookmarks: [],
   transfers: { maxParallel: 2, autoRetry: 3, tempName: true, compress: false },
-  editor: { path: '' }
+  editor: { path: '' },
+  terminal: { predictiveEcho: 'auto' }
 }
 
 /** Result of Ctrl+V. */

@@ -17,7 +17,8 @@ export class SettingsStore {
         layout: { ...DEFAULT_SETTINGS.layout, ...(raw.layout ?? {}) },
         bookmarks: Array.isArray(raw.bookmarks) ? raw.bookmarks : [],
         transfers: { ...DEFAULT_SETTINGS.transfers, ...(raw.transfers ?? {}) },
-        editor: { ...DEFAULT_SETTINGS.editor, ...(raw.editor ?? {}) }
+        editor: { ...DEFAULT_SETTINGS.editor, ...(raw.editor ?? {}) },
+        terminal: { ...DEFAULT_SETTINGS.terminal, ...(raw.terminal ?? {}) }
       }
     }
     return this.current

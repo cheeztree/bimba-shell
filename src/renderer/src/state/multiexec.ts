@@ -27,6 +27,8 @@ export function useMultiExec(): MultiExecState {
   )
 }
 
+export const isMultiExecOn = (): boolean => state.on
+
 export function setMultiExec(on: boolean): void {
   // every terminal takes part again each time MultiExec starts
   if (on !== state.on) set({ on, excluded: new Set() })

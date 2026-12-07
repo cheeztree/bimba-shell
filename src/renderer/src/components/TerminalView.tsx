@@ -6,9 +6,10 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import type { SessionId } from '@shared/ipc'
 import { shortcutOf } from '@shared/macros'
 import { macroForShortcut, playMacro, recordInput, registerTerminal } from '../state/macros'
-import { sendInput } from '../state/multiexec'
-import { forgetEcho, keySent, outputArrived } from '../state/echo'
-import { useSettings } from '../state/settings'
+import { isMultiExecOn, sendInput } from '../state/multiexec'
+import { EchoPredictor } from '@shared/predictEcho'
+import { echoMedian, forgetEcho, keySent, outputArrived } from '../state/echo'
+import { getSettings, useSettings } from '../state/settings'
 import { normalizeTheme, TERMINAL_THEME } from '@shared/theme'
 
 interface Props {
@@ -98,13 +99,43 @@ export function TerminalView({ sessionId, active, closed, onCwd, startInput }: P
     fitRef.current = fit
     searchRef.current = search
 
+    // Server output still being parsed by xterm: until it is drawn, the cursor position is not final.
+    let inFlight = 0
+    const writeServer = (d: string): void => {
+      inFlight++
+      term.write(d, () => void inFlight--)
+    }
+    // Far-away servers: typed keys show up at once instead of after the round trip (see predictEcho.ts)
+    const predictor = new EchoPredictor(
+      {
+        startColumn: () => {
+          const b = term.buffer.active
+          if (inFlight > 0 || b.type !== 'normal') return null
+          const line = b.getLine(b.baseY + b.cursorY)
+          // only typing at the end of the line: nothing on the right of the cursor
+          return line && line.translateToString(true).length <= b.cursorX ? b.cursorX : null
+        },
+        cols: () => term.cols,
+        draw: (d) => term.write(d)
+      },
+      {
+        enabled: () => {
+          const mode = getSettings().terminal.predictiveEcho
+          if (mode === 'off' || isMultiExecOn()) return false
+          return mode === 'on' || (echoMedian(sessionId) ?? 0) >= 30
+        }
+      }
+    )
+
     // Subscribe BEFORE opening the shell so the first bytes (banner, prompt) are not lost.
     const offData = window.workbench.on('term:data', (p) => {
       if (p.sessionId !== sessionId) return
       outputArrived(sessionId)
-      term.write(p.data)
+      const rest = predictor.output(p.data)
+      if (rest) writeServer(rest)
     })
     const offExit = window.workbench.on('term:exit', (p) => {
+      if (p.sessionId === sessionId) predictor.reset()
       if (p.sessionId === sessionId) term.write(`\r\n\x1b[90m[sessione terminata${p.code != null ? `, codice ${p.code}` : ''}]\x1b[0m\r\n`)
     })
 
@@ -192,6 +223,7 @@ export function TerminalView({ sessionId, active, closed, onCwd, startInput }: P
       if (d.length === 1 && d >= ' ') keySent(sessionId)
       sendInput(sessionId, d, term.modes.applicationCursorKeysMode)
       recordInput(sessionId, d)
+      predictor.typed(d)
     })
     const unregister = registerTerminal(sessionId, {
       appCursor: () => term.modes.applicationCursorKeysMode,
@@ -223,6 +255,7 @@ export function TerminalView({ sessionId, active, closed, onCwd, startInput }: P
       dataSub.dispose()
       unregister()
       resizeSub.dispose()
+      predictor.reset()
       term.dispose()
       forgetEcho(sessionId)
     }

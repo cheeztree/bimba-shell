@@ -36,6 +36,9 @@ export function outputArrived(id: SessionId): void {
   })
 }
 
+/** Median echo time (ms) right now, outside React. */
+export const echoMedian = (id: SessionId): number | null => medians.get(id) ?? null
+
 export function forgetEcho(id: SessionId): void {
   pending.delete(id)
   samples.delete(id)

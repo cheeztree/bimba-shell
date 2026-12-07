@@ -17,6 +17,8 @@ writeFileSync(join(home, 'progetti àè', 'package.json'), '{}\n')
 writeFileSync(join(root, 'var', 'www', 'app', 'public', 'index.php'), '<?php\n')
 const s = await startTestServer({
   port,
+  // SSHWB_TEST_LATENCY=150: behaves like a far-away server (keys echoed 150 ms late)
+  latencyMs: Number(process.env.SSHWB_TEST_LATENCY) || 0,
   sftp: {
     root,
     links: { '/home/tester/www': '/var/www/app', '/home/tester/link-rotto': '/non/esiste' },

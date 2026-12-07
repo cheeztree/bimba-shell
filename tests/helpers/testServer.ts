@@ -33,6 +33,8 @@ export interface TestServerOptions {
    * survives disconnection and is reattached by name. Shell commands: "count" (prints a tick every 300 ms), "stop".
    */
   tmux?: boolean
+  /** Simulated round trip of a far-away server: the shell handles typed keys this many ms late. */
+  latencyMs?: number
 }
 
 interface ToyShell {
@@ -198,6 +200,10 @@ export async function startTestServer(opts: TestServerOptions = {}): Promise<Tes
             if (!st.tmux) clearInterval(st.timer)
           })
           stream.on('data', (d: Buffer) => {
+            if (opts.latencyMs) setTimeout(() => handle(d), opts.latencyMs)
+            else handle(d)
+          })
+          const handle = (d: Buffer): void => {
             for (const ch of d.toString('utf8')) {
               if (ch !== '\r') {
                 st.line += ch
@@ -257,7 +263,7 @@ export async function startTestServer(opts: TestServerOptions = {}): Promise<Tes
               }
               emit(`\r\n${out ? out + '\r\n' : ''}${prompt()}`)
             }
-          })
+          }
         }
         session.on('shell', (acceptShell) => {
           const st = newToyShell()

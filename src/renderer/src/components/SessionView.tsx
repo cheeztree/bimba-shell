@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { DockSide, FsRef, SessionId, ViewMode } from '@shared/ipc'
-import { updateLayout, useSettings } from '../state/settings'
+import { updateLayout, updateSettings, useSettings } from '../state/settings'
 import { ContextMenu, type MenuItem } from './ContextMenu'
 import { FilePanel } from './files/FilePanel'
 import { Splitter } from './Splitter'
@@ -44,7 +44,8 @@ export function SessionView({ sessionId, hostId, active, closed, viewMode, resum
   const [startInput] = useState(() =>
     !tmux && resume?.term ? `${resume.hook ? OSC7_HOOK : ''} cd -- ${shq(resume.term)}\r` : undefined
   )
-  const { layout } = useSettings()
+  const { layout, terminal } = useSettings()
+  const predictive = terminal.predictiveEcho
   const remote: FsRef = { kind: 'remote', sessionId }
   const [cwd, setCwd] = useState<string | null>(null)
   const [follow, setFollow] = useState(true)
@@ -71,6 +72,11 @@ export function SessionView({ sessionId, hostId, active, closed, viewMode, resum
       { separator: true },
       { label: 'Segui la cartella del terminale', checked: follow, onClick: () => setFollow((f) => !f) },
       { label: 'Barra di monitoraggio del server', checked: layout.monitorBar, onClick: () => updateLayout({ monitorBar: !layout.monitorBar }) },
+      {
+        label: 'Eco locale predittiva (server lontani)',
+        checked: predictive !== 'off',
+        onClick: () => updateSettings((s) => ({ ...s, terminal: { ...s.terminal, predictiveEcho: predictive === 'off' ? 'auto' : 'off' } }))
+      },
       {
         label: 'Attiva aggancio cartella nel terminale (bash/zsh)',
         onClick: () => {
