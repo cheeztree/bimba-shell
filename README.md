@@ -84,9 +84,10 @@ the app (no file exchange with Explorer) and "Ricorda su questo PC" (remember on
 instead of DPAPI directly.
 
 `npm run dist` produces `release\BimbaShell-<version>-portable.exe`: a single file to copy anywhere (even a USB stick).
-On first start it creates `data\` next to the exe. The portable exe unpacks itself to a temporary folder at every start,
-so it takes a few seconds to open; `release\win-unpacked\` is the same app already unpacked (instant start, copy the
-whole folder).
+On first start it creates `data\` next to the exe. The exe is a small launcher (`build/launcher.nsi`) around the app:
+the first start of each version unpacks it to `data\app\<version>` (a few seconds, with a progress window; older
+versions there are removed), every later start opens it directly. If the exe's folder is read-only it unpacks to
+`%LOCALAPPDATA%\BimbaShell\app` instead. `release\win-unpacked\` is the same app already unpacked.
 
 Test SSH+SFTP server for manual testing: `node scripts/test-sshd.mts 2222` (user `tester`, password `secret`; in the
 shell `cd <folder>` updates the SFTP panel via OSC 7; `~/cinquantamila` holds 50,000 files).

@@ -51,7 +51,7 @@ jobs:
 
       # builds the clipboard addon (MSVC is preinstalled on windows-latest), the app and the portable exe
       - name: Build portable exe
-        run: npm run dist -- --publish never
+        run: npm run dist
 
       - name: Publish the release
         uses: softprops/action-gh-release@v2
