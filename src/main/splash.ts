@@ -4,10 +4,12 @@ import { BrowserWindow } from 'electron'
 // so a double-click on the exe gets an answer at once instead of seconds of nothing.
 // The page is self-contained (inline CSS, no script, no preload): it loads from a data URL in a few ms.
 
-const WIDTH = 320
-const HEIGHT = 360
-/** Once shown, the splash stays at least this long: a shorter flash looks like a glitch. */
-const MIN_VISIBLE_MS = 700
+const WIDTH = 360
+const HEIGHT = 400
+/** The splash always stays at least this long, even when the app is ready sooner. */
+const MIN_VISIBLE_MS = 2500
+/** If the splash itself cannot appear within this time, the app is shown without it. */
+const SHOW_TIMEOUT_MS = 3000
 /** Fade-out length; matches the .out transition in the page. */
 const FADE_MS = 220
 /** If the main window never becomes ready, the splash must not stay on screen forever. */
@@ -27,7 +29,8 @@ body { display: grid; place-items: center; font-family: 'Segoe UI Variable Displ
   background:
     radial-gradient(120% 95% at 28% 18%, rgba(75, 92, 255, .30), rgba(75, 92, 255, 0) 70%),
     linear-gradient(135deg, #171c40, #0a0c1c);
-  box-shadow: 0 14px 34px rgba(5, 6, 20, .55), 0 2px 8px rgba(5, 6, 20, .5);
+  /* kept well inside the transparent window (40px around the card): a shadow cut by the window edge shows as a grey box */
+  box-shadow: 0 8px 20px rgba(5, 6, 20, .32), 0 1px 4px rgba(5, 6, 20, .3);
   animation: pop .55s cubic-bezier(.2, .9, .25, 1.15) both;
   transition: opacity ${FADE_MS}ms ease, transform ${FADE_MS}ms ease;
 }
@@ -126,6 +129,8 @@ export interface Splash {
    * long enough, then fades the splash out over it. Safe to call more than once.
    */
   dismiss(reveal?: () => void): void
+  /** Removes the splash at once (the main window is gone). */
+  close(): void
 }
 
 export function openSplash(): Splash {
@@ -150,10 +155,17 @@ export function openSplash(): Splash {
   })
   let shownAt = 0
   let dismissed = false
-  win.once('ready-to-show', () => {
-    if (dismissed || win.isDestroyed()) return
-    win.showInactive()
-    shownAt = Date.now()
+  // resolves true once the splash is on screen, false if it cannot be shown (then the app must not wait for it)
+  const shown = new Promise<boolean>((resolve) => {
+    win.once('ready-to-show', () => {
+      if (win.isDestroyed()) return resolve(false)
+      win.showInactive()
+      shownAt = Date.now()
+      resolve(true)
+    })
+    win.webContents.once('did-fail-load', () => resolve(false))
+    win.once('closed', () => resolve(false))
+    setTimeout(() => resolve(false), SHOW_TIMEOUT_MS)
   })
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(HTML)}`)
@@ -168,16 +180,23 @@ export function openSplash(): Splash {
       if (dismissed) return
       dismissed = true
       clearTimeout(failsafe)
-      // never shown (the app was faster than the splash): nothing to fade
-      const wait = shownAt ? Math.max(0, MIN_VISIBLE_MS - (Date.now() - shownAt)) : 0
-      setTimeout(() => {
-        reveal?.()
-        if (!shownAt || win.isDestroyed()) return close()
-        void win.webContents
-          .executeJavaScript("document.body.classList.add('out')")
-          .catch(() => undefined)
-          .finally(() => setTimeout(close, FADE_MS + 30))
-      }, wait)
+      // even when the app is ready first, the splash still appears and stays its minimum time
+      void shown.then((ok) => {
+        const wait = ok ? Math.max(0, MIN_VISIBLE_MS - (Date.now() - shownAt)) : 0
+        setTimeout(() => {
+          reveal?.()
+          if (!ok || win.isDestroyed()) return close()
+          void win.webContents
+            .executeJavaScript("document.body.classList.add('out')")
+            .catch(() => undefined)
+            .finally(() => setTimeout(close, FADE_MS + 30))
+        }, wait)
+      })
+    },
+    close() {
+      dismissed = true
+      clearTimeout(failsafe)
+      close()
     }
   }
 }

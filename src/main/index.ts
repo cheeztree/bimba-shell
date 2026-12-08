@@ -493,7 +493,7 @@ function createWindow(splash?: Splash): void {
   // Remote files copied with Ctrl+C: when the user switches to Explorer, have them ready to paste there.
   mainWindow.on('blur', () => void clip.prepareExplorer(true).catch((e) => console.warn('prepareExplorer:', e)))
   mainWindow.on('closed', () => {
-    splash?.dismiss()
+    splash?.close()
     prompts.cancelAll()
     mainWindow = null
   })
