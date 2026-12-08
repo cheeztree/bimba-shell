@@ -1,4 +1,4 @@
-; BimbaShell portable launcher (compiled by scripts/build-portable.mjs).
+; SamShell portable launcher (compiled by scripts/build-portable.mjs).
 ;
 ; electron-builder's portable exe unpacks the whole app (~300 MB) to %TEMP% at every start and deletes it on exit:
 ; 11-12 seconds before the app even begins to load. This one unpacks each build once, to data\app\<build> next to the
@@ -18,10 +18,14 @@ CRCCheck off
 !include "FileFunc.nsh"
 
 !define DIR_NAME "${VERSION}-${BUILD_ID}"
-!define MARKER ".bimbashell-ready"
+!define MARKER ".samshell-ready"
+; up to 0.1.10 the app was called BimbaShell: its unpacked builds are removed like those of older versions
+!define OLD_MARKER ".bimbashell-ready"
+!define OLD_EXE "BimbaShell.exe"
+!define OLD_FALLBACK "$LOCALAPPDATA\BimbaShell"
 
-Name "BimbaShell"
-Caption "BimbaShell ${VERSION}"
+Name "SamShell"
+Caption "SamShell ${VERSION}"
 OutFile "${OUT_FILE}"
 Icon "${ICON}"
 BrandingText " "
@@ -32,8 +36,8 @@ AutoCloseWindow true
 LoadLanguageFile "${NSISDIR}\Contrib\Language files\Italian.nlf"
 
 VIProductVersion "${VI_VERSION}"
-VIAddVersionKey /LANG=1040 "ProductName" "BimbaShell"
-VIAddVersionKey /LANG=1040 "FileDescription" "BimbaShell"
+VIAddVersionKey /LANG=1040 "ProductName" "SamShell"
+VIAddVersionKey /LANG=1040 "FileDescription" "SamShell"
 VIAddVersionKey /LANG=1040 "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=1040 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1040 "LegalCopyright" "Copyright © 2026 cheeztree (GPL-3.0-or-later)"
@@ -46,11 +50,11 @@ Function .onInit
   ; already unpacked (next to the exe, or in the fallback folder): start it, no window at all
   StrCpy $Root "$EXEDIR\data\app"
   IfFileExists "$Root\${DIR_NAME}\${MARKER}" launch
-  StrCpy $Root "$LOCALAPPDATA\BimbaShell\app"
+  StrCpy $Root "$LOCALAPPDATA\SamShell\app"
   IfFileExists "$Root\${DIR_NAME}\${MARKER}" launch
 
   ; a second double click while the first start is still unpacking: that one will open the app
-  System::Call 'kernel32::CreateMutex(p 0, i 0, t "BimbaShell-launcher-${DIR_NAME}") p .r1 ?e'
+  System::Call 'kernel32::CreateMutex(p 0, i 0, t "SamShell-launcher-${DIR_NAME}") p .r1 ?e'
   Pop $0
   StrCmp $0 183 0 +2 ; ERROR_ALREADY_EXISTS
     Quit
@@ -65,7 +69,7 @@ Function .onInit
   Delete "$Root\.write-test"
   Goto unpack
   readonly:
-    StrCpy $Root "$LOCALAPPDATA\BimbaShell\app"
+    StrCpy $Root "$LOCALAPPDATA\SamShell\app"
   unpack:
   StrCpy $INSTDIR "$Root\${DIR_NAME}"
   Return
@@ -78,7 +82,7 @@ FunctionEnd
 
 Section
   SetDetailsPrint textonly
-  DetailPrint "Preparazione di BimbaShell ${VERSION}…"
+  DetailPrint "Preparazione di SamShell ${VERSION}…"
   SetDetailsPrint none
 
   RMDir /r "$INSTDIR" ; leftovers of an interrupted first start
@@ -89,32 +93,39 @@ Section
   SetCompress auto
   SetOutPath "$INSTDIR"
   SetDetailsPrint both
-  Nsis7z::ExtractWithDetails "$PLUGINSDIR\app.7z" "Preparazione di BimbaShell ${VERSION}… %s"
+  Nsis7z::ExtractWithDetails "$PLUGINSDIR\app.7z" "Preparazione di SamShell ${VERSION}… %s"
   SetDetailsPrint none
   Delete "$PLUGINSDIR\app.7z"
   IfFileExists "$INSTDIR\${APP_EXE}" +3
-    MessageBox MB_OK|MB_ICONSTOP "Non è stato possibile preparare BimbaShell in $INSTDIR (spazio su disco esaurito?)."
+    MessageBox MB_OK|MB_ICONSTOP "Non è stato possibile preparare SamShell in $INSTDIR (spazio su disco esaurito?)."
     Quit
   FileOpen $0 "$INSTDIR\${MARKER}" w
   FileClose $0
 
+  StrCpy $R9 $Root
   Call RemoveOtherBuilds
+  StrCpy $R9 "${OLD_FALLBACK}\app"
+  Call RemoveOtherBuilds
+  RMDir "${OLD_FALLBACK}\app" ; only when nothing else is left there
+  RMDir "${OLD_FALLBACK}"
   Call Launch
 SectionEnd
 
-; Folders of other versions. Only ours (they contain the app's exe or the marker); one still in use stays and is
-; removed at a later start.
+; Folders of other builds in $R9. Only ours (they hold the app's exe or the marker, with this name or the old one);
+; one still in use stays and is removed at a later start.
 Function RemoveOtherBuilds
-  FindFirst $0 $1 "$Root\*"
+  FindFirst $0 $1 "$R9\*"
   loop:
     StrCmp $1 "" done
     StrCmp $1 "." next
     StrCmp $1 ".." next
-    StrCmp $1 "${DIR_NAME}" next
-    IfFileExists "$Root\$1\${MARKER}" remove
-    IfFileExists "$Root\$1\${APP_EXE}" remove next
+    StrCmp "$R9\$1" "$INSTDIR" next
+    IfFileExists "$R9\$1\${MARKER}" remove
+    IfFileExists "$R9\$1\${APP_EXE}" remove
+    IfFileExists "$R9\$1\${OLD_MARKER}" remove
+    IfFileExists "$R9\$1\${OLD_EXE}" remove next
     remove:
-      RMDir /r "$Root\$1"
+      RMDir /r "$R9\$1"
     next:
     FindNext $0 $1
     Goto loop
@@ -126,7 +137,7 @@ FunctionEnd
 Function Launch
   System::Call 'kernel32::SetEnvironmentVariable(t "PORTABLE_EXECUTABLE_DIR", t "$EXEDIR")'
   System::Call 'kernel32::SetEnvironmentVariable(t "PORTABLE_EXECUTABLE_FILE", t "$EXEPATH")'
-  System::Call 'kernel32::SetEnvironmentVariable(t "PORTABLE_EXECUTABLE_APP_FILENAME", t "BimbaShell")'
+  System::Call 'kernel32::SetEnvironmentVariable(t "PORTABLE_EXECUTABLE_APP_FILENAME", t "SamShell")'
   ${GetParameters} $R0
   SetOutPath "$INSTDIR"
   Exec '"$INSTDIR\${APP_EXE}" $R0'

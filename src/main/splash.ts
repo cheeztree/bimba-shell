@@ -16,7 +16,7 @@ const FADE_MS = 220
 const MAX_VISIBLE_MS = 30_000
 
 const HTML = `<!doctype html>
-<html lang="it"><head><meta charset="utf-8"><title>BimbaShell</title>
+<html lang="it"><head><meta charset="utf-8"><title>SamShell</title>
 <style>
 @property --a { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
 * { box-sizing: border-box; margin: 0; }
@@ -51,12 +51,12 @@ body { display: grid; place-items: center; font-family: 'Segoe UI Variable Displ
 }
 
 .logo {
-  position: relative; display: flex; font-weight: 700; font-size: 116px; line-height: 1;
-  letter-spacing: -4px; margin-top: -8px;
+  position: relative; display: flex; font-weight: 700; font-size: 136px; line-height: 1;
+  letter-spacing: -3px; margin-top: -14px;
   filter: drop-shadow(0 0 10px rgba(115, 140, 255, .45));
 }
-.b { color: #eef1ff; animation: from-left .6s cubic-bezier(.2, .8, .2, 1) .12s both; }
-.m {
+.s1 { color: #eef1ff; animation: from-left .6s cubic-bezier(.2, .8, .2, 1) .12s both; }
+.s2 {
   background: linear-gradient(135deg, #7ef0ff, #7c8bff 35%, #c77dff 60%, #7c8bff 80%, #7ef0ff);
   background-size: 250% 250%;
   -webkit-background-clip: text; background-clip: text; color: transparent;
@@ -82,7 +82,7 @@ body { display: grid; place-items: center; font-family: 'Segoe UI Variable Displ
 .typed { display: inline-block; overflow: hidden; white-space: nowrap; width: 0; animation: type .9s steps(14) .75s forwards; }
 .cursor { display: inline-block; width: 7px; height: 13px; margin-left: 1px; background: #7ef0ff; animation: blink 1s steps(1) infinite; }
 
-/* indeterminate progress, in the M's colors */
+/* indeterminate progress, in the second S's colors */
 .bar {
   position: relative; margin-top: 18px; width: 150px; height: 3px; border-radius: 3px; overflow: hidden;
   background: rgba(238, 241, 255, .08); animation: rise .4s ease-out .6s both;
@@ -107,8 +107,8 @@ body.out .card { opacity: 0; transform: scale(.94); }
 @keyframes sweep { from { transform: translateX(-110%); } to { transform: translateX(240%); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .card::before, .halo, .m, .cursor { animation: none; }
-  .b, .m, .name, .term, .bar, .card { animation-duration: .01ms; animation-delay: 0s; }
+  .card::before, .halo, .s2, .cursor { animation: none; }
+  .s1, .s2, .name, .term, .bar, .card { animation-duration: .01ms; animation-delay: 0s; }
   .typed { animation: none; width: 14ch; }
   .bar::after { animation-duration: 2.6s; }
 }
@@ -116,8 +116,8 @@ body.out .card { opacity: 0; transform: scale(.94); }
 <body>
   <div class="card">
     <div class="halo"></div>
-    <div class="logo"><span class="b">B</span><span class="m">M</span></div>
-    <div class="name">Bimba<span>Shell</span></div>
+    <div class="logo"><span class="s1">S</span><span class="s2">S</span></div>
+    <div class="name">Sam<span>Shell</span></div>
     <div class="term"><span class="p">&gt;</span><span class="typed">avvio in corso</span><span class="cursor"></span></div>
     <div class="bar"></div>
   </div>
@@ -150,7 +150,7 @@ export function openSplash(): Splash {
     alwaysOnTop: true,
     focusable: false,
     show: false,
-    title: 'BimbaShell',
+    title: 'SamShell',
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false }
   })
   let shownAt = 0

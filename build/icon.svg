@@ -13,5 +13,5 @@
   <rect width="512" height="512" rx="114" fill="url(#bg)"/>
   <rect width="512" height="512" rx="114" fill="url(#glow)"/>
   <rect x="5" y="5" width="502" height="502" rx="110" fill="none" stroke="url(#rim)" stroke-width="6"/>
-  <text x="256" y="350" text-anchor="middle" font-family="Segoe UI Variable Display, Segoe UI" font-weight="700" font-size="278" letter-spacing="-9" filter="url(#soft)"><tspan fill="#eef1ff">B</tspan><tspan fill="url(#ink)">M</tspan></text>
+  <text x="256" y="372" text-anchor="middle" font-family="Segoe UI Variable Display, Segoe UI" font-weight="700" font-size="330" letter-spacing="-6" filter="url(#soft)"><tspan fill="#eef1ff">S</tspan><tspan fill="url(#ink)">S</tspan></text>
 </svg>

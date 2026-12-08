@@ -326,12 +326,12 @@ const backup = new BackupService({
   }
 })
 let pendingBackup: BackupFile | null = null
-const BACKUP_FILTERS = [{ name: 'Backup BimbaShell', extensions: ['json'] }]
+const BACKUP_FILTERS = [{ name: 'Backup SamShell', extensions: ['json'] }]
 handle('backup:export', async (opts) => {
   await vaultReady
   const file = await backup.build(opts) // before the dialog: a locked vault is reported at once
   const day = new Date().toISOString().slice(0, 10)
-  const dOpts = { title: 'Esporta server e impostazioni', defaultPath: `bimbashell-backup-${day}.json`, filters: BACKUP_FILTERS }
+  const dOpts = { title: 'Esporta server e impostazioni', defaultPath: `samshell-backup-${day}.json`, filters: BACKUP_FILTERS }
   const res = mainWindow ? await dialog.showSaveDialog(mainWindow, dOpts) : await dialog.showSaveDialog(dOpts)
   if (res.canceled || !res.filePath) return null
   await writeJsonAtomic(res.filePath, file)
@@ -343,7 +343,7 @@ handle('backup:open', async () => {
   const path = res.canceled ? undefined : res.filePaths[0]
   if (!path) return null
   const st = await stat(path)
-  if (st.size > 50 * 1024 * 1024) throw new Error('File troppo grande per essere un backup di BimbaShell')
+  if (st.size > 50 * 1024 * 1024) throw new Error('File troppo grande per essere un backup di SamShell')
   pendingBackup = parseBackup(await readFile(path, 'utf8'))
   return { ...(await backup.summary(pendingBackup)), file: basename(path) }
 })
@@ -474,7 +474,7 @@ function createWindow(splash?: Splash): void {
     minHeight: 500,
     show: false,
     backgroundColor: WINDOW_BACKGROUND.dark,
-    title: 'BimbaShell',
+    title: 'SamShell',
     // the packaged .exe carries the icon (build/icon.ico); in development it comes from resources/
     ...(app.isPackaged ? {} : { icon: join(app.getAppPath(), 'resources', 'icon.png') }),
     autoHideMenuBar: true,

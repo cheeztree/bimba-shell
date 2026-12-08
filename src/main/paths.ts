@@ -44,9 +44,10 @@ export function resolveDataPaths(): DataPaths {
   let portable = true
   if (!writable(dataDir)) {
     portable = false
-    // fallback folder in %APPDATA%; the one used before the rename is kept if it already exists
-    const old = join(app.getPath('appData'), 'SSH Workbench')
-    dataDir = existsSync(old) ? old : join(app.getPath('appData'), 'BimbaShell')
+    // fallback folder in %APPDATA%; one used under an earlier name of the app is kept if it already exists
+    const appData = app.getPath('appData')
+    const old = ['SSH Workbench', 'BimbaShell'].map((n) => join(appData, n)).find((d) => existsSync(d))
+    dataDir = old ?? join(appData, 'SamShell')
     mkdirSync(dataDir, { recursive: true })
   }
 

@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/images/logo.png" alt="BimbaShell" width="160">
+  <img src="docs/images/logo.png" alt="SamShell" width="160">
 </p>
 
-<h1 align="center">BimbaShell</h1>
+<h1 align="center">SamShell</h1>
 
 <p align="center">
   <b>Tabbed SSH terminal and SFTP file manager in one portable Windows app.</b><br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/cheeztree/bimba-shell/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/cheeztree/bimba-shell?label=download&color=7c3aed"></a>
+  <a href="https://github.com/cheeztree/sam-shell/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/cheeztree/sam-shell?label=download&color=7c3aed"></a>
   <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white">
   <img alt="Portable" src="https://img.shields.io/badge/portable-no%20install-7c3aed">
   <img alt="Electron" src="https://img.shields.io/badge/Electron-React%20%2B%20TypeScript-47848F?logo=electron&logoColor=white">
@@ -45,7 +45,7 @@
 
 ## ⬇️ Download
 
-Grab `BimbaShell-<version>-portable.exe` from the [latest release](https://github.com/cheeztree/bimba-shell/releases/latest)
+Grab `SamShell-<version>-portable.exe` from the [latest release](https://github.com/cheeztree/sam-shell/releases/latest)
 and run it: nothing is installed. Everything (sessions, settings, encrypted passwords) lives in a `data\` folder next to the exe.
 
 The exe is not code-signed yet, so Windows SmartScreen may warn you the first time: choose **More info → Run anyway**.
@@ -53,10 +53,10 @@ The exe is not code-signed yet, so Windows SmartScreen may warn you the first ti
 ## 🛠️ Build from source
 
 ```powershell
-git clone https://github.com/cheeztree/bimba-shell.git
-cd bimba-shell
+git clone https://github.com/cheeztree/sam-shell.git
+cd sam-shell
 npm install
-npm run dist        # creates release\BimbaShell-<version>-portable.exe
+npm run dist        # creates release\SamShell-<version>-portable.exe
 ```
 
 You need [Node.js](https://nodejs.org) 20+ and, for the Windows clipboard integration, the
@@ -83,11 +83,11 @@ npm run dist          # portable .exe in release/ (also builds the addon)
 the app (no file exchange with Explorer) and "Ricorda su questo PC" (remember on this PC) uses Electron's safeStorage
 instead of DPAPI directly.
 
-`npm run dist` produces `release\BimbaShell-<version>-portable.exe`: a single file to copy anywhere (even a USB stick).
+`npm run dist` produces `release\SamShell-<version>-portable.exe`: a single file to copy anywhere (even a USB stick).
 On first start it creates `data\` next to the exe. The exe is a small launcher (`build/launcher.nsi`) around the app:
 the first start of each version unpacks it to `data\app\<version>` (a few seconds, with a progress window; older
 versions there are removed), every later start opens it directly. If the exe's folder is read-only it unpacks to
-`%LOCALAPPDATA%\BimbaShell\app` instead. `release\win-unpacked\` is the same app already unpacked.
+`%LOCALAPPDATA%\SamShell\app` instead. `release\win-unpacked\` is the same app already unpacked.
 
 Test SSH+SFTP server for manual testing: `node scripts/test-sshd.mts 2222` (user `tester`, password `secret`; in the
 shell `cd <folder>` updates the SFTP panel via OSC 7; `~/cinquantamila` holds 50,000 files).
@@ -148,7 +148,7 @@ selection, it pastes that at the prompt, so you can select a command and right c
 Ctrl+Shift+C / Ctrl+Shift+V copy and paste from the keyboard, Ctrl+Shift+F searches.
 
 **Predictive local echo** (far-away servers): on a distant server every key needs a full round trip before it shows
-up. When the measured echo time is above 30 ms, BimbaShell draws the keys you type at the end of a shell prompt right
+up. When the measured echo time is above 30 ms, SamShell draws the keys you type at the end of a shell prompt right
 away and then quietly drops the server's echo of them, like Mosh. If the server answers something else (tab completion,
 syntax highlighting), the guess is taken back and the server's output is shown, so the screen always ends up exactly as
 the server draws it. It never predicts in full-screen programs (vim, less, top), mid-line, in pastes, or on a new line
@@ -332,7 +332,7 @@ See `docs/research.md` (Italian) for sources and the behaviours to replicate.
 
 ## 📜 License
 
-BimbaShell is free software, released under the [GNU GPL v3.0 or later](LICENSE): you can use, study, modify and
+SamShell is free software, released under the [GNU GPL v3.0 or later](LICENSE): you can use, study, modify and
 redistribute it, but any modified version you distribute must stay free, with its source code available under the same
 license.
 

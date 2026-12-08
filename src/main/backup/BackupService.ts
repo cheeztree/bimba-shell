@@ -53,10 +53,10 @@ export function parseBackup(text: string): BackupFile {
   try {
     raw = JSON.parse(text.replace(/^﻿/, '')) as Partial<BackupFile>
   } catch {
-    throw new Error('Il file non è un backup di BimbaShell (JSON non valido)')
+    throw new Error('Il file non è un backup di SamShell (JSON non valido)')
   }
-  if (raw?.format !== BACKUP_FORMAT) throw new Error('Il file non è un backup di BimbaShell')
-  if (raw.version !== 1) throw new Error(`Versione del backup non supportata (${String(raw.version)}): aggiorna BimbaShell`)
+  if (raw?.format !== BACKUP_FORMAT) throw new Error('Il file non è un backup di SamShell')
+  if (raw.version !== 1) throw new Error(`Versione del backup non supportata (${String(raw.version)}): aggiorna SamShell`)
   const sessions = arr<BackupFile['sessions'][number]>(raw.sessions).filter(
     (s) => s && typeof s.host === 'string' && typeof s.username === 'string' && typeof s.port === 'number' && s.auth && typeof s.auth.type === 'string'
   )

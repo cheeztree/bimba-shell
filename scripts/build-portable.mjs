@@ -1,4 +1,4 @@
-// Wraps release/win-unpacked (from `electron-builder --win dir`) into release/BimbaShell-<version>-portable.exe
+// Wraps release/win-unpacked (from `electron-builder --win dir`) into release/SamShell-<version>-portable.exe
 // with our own launcher (build/launcher.nsi): the app is unpacked once next to the exe instead of at every start.
 // Uses the tools electron-builder downloads for itself (makensis, its Nsis7z plugin, 7za): the app is packed in a 7z
 // the launcher unpacks with Nsis7z, like electron-builder's own portable exe does, but straight to its final folder.

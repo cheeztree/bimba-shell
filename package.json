@@ -1,7 +1,7 @@
 {
-  "name": "ssh-workbench",
+  "name": "sam-shell",
   "version": "0.1.10",
-  "description": "BimbaShell: portable SSH terminal + SFTP file manager for Windows (MobaXterm + WinSCP in one app)",
+  "description": "SamShell: portable SSH terminal + SFTP file manager for Windows (MobaXterm + WinSCP in one app)",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
@@ -40,11 +40,11 @@
     "react-dom": "^19.3.1",
     "ssh2": "^1.17.0"
   },
-  "productName": "BimbaShell",
+  "productName": "SamShell",
   "private": true,
   "build": {
-    "appId": "dev.bimbashell.app",
-    "productName": "BimbaShell",
+    "appId": "dev.samshell.app",
+    "productName": "SamShell",
     "directories": {
       "output": "release"
     },
