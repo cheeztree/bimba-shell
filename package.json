@@ -1,6 +1,6 @@
 {
   "name": "sam-shell",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "SamShell: portable SSH terminal + SFTP file manager for Windows (MobaXterm + WinSCP in one app)",
   "main": "./out/main/index.js",
   "scripts": {
