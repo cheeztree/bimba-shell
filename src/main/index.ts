@@ -32,6 +32,7 @@ import { BackupService, parseBackup, type BackupFile } from './backup/BackupServ
 import { SearchService } from './search/SearchService'
 import { SyncService } from './sync/SyncService'
 import { SshConnection, type Prompter } from './ssh/SshConnection'
+import { openSplash, type Splash } from './splash'
 
 // Portable: everything (including Chromium's profile) lives in the data folder.
 const paths = resolveDataPaths()
@@ -465,7 +466,7 @@ listen('drag:remote', async (ref, paths) => {
   }
 })
 
-function createWindow(): void {
+function createWindow(splash?: Splash): void {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -487,10 +488,12 @@ function createWindow(): void {
     }
   })
   void settings.get().then((s) => applyTheme(s.layout.theme))
-  mainWindow.once('ready-to-show', () => mainWindow?.show())
+  // the splash fades out over the window as it appears
+  mainWindow.once('ready-to-show', () => (splash ? splash.dismiss(() => mainWindow?.show()) : mainWindow?.show()))
   // Remote files copied with Ctrl+C: when the user switches to Explorer, have them ready to paste there.
   mainWindow.on('blur', () => void clip.prepareExplorer(true).catch((e) => console.warn('prepareExplorer:', e)))
   mainWindow.on('closed', () => {
+    splash?.dismiss()
     prompts.cancelAll()
     mainWindow = null
   })
@@ -513,7 +516,8 @@ app.on('second-instance', () => {
   }
 })
 
-app.whenReady().then(createWindow)
+// The splash goes up first: loading the main window takes a moment and the user must see the app is starting.
+app.whenReady().then(() => createWindow(openSplash()))
 app.on('window-all-closed', () => {
   sessions.disconnectAll()
   tunnels.stopAll()
